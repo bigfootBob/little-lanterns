@@ -37,7 +37,26 @@ module.exports = {
         }
       ],
       "expo-localization",
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            // Build pods as static frameworks so Google's Swift pods
+            // (AppCheckCore, GoogleUtilities, RecaptchaInterop — pulled in by
+            // google-signin) can be integrated. Fixes `pod install` failure.
+            "useFrameworks": "static"
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Little Lanterns uses the camera so you can optionally record a video of a seizure episode to share with your healthcare professional.",
+          "microphonePermission": "Little Lanterns uses the microphone when recording seizure videos.",
+          "recordAudioAndroid": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
