@@ -1,12 +1,15 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import { useFocusEffect } from 'expo-router';
 import { collection, onSnapshot, orderBy, query, Timestamp, where } from 'firebase/firestore';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Dimensions, ImageBackground, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import ConfirmModal from '../../components/ConfirmModal';
 import { getCalmLabel, getCategoryForCalmKey } from '../../constants/calmCategories';
 import { useChild } from '../../hooks/use-child';
+import { deleteSeizureVideo, getVideoUri, listSeizureVideos, SeizureVideo } from '../../lib/videoStorage';
 import { auth, db } from '../../firebaseConfig';
 import i18n from '../i18n';
 
@@ -40,6 +43,52 @@ export default function ReviewScreen() {
 
     const [detailModalVisible, setDetailModalVisible] = useState(false);
     const [selectedPoint, setSelectedPoint] = useState<any>(null);
+
+    // Locally saved seizure videos
+    const [videos, setVideos] = useState<SeizureVideo[]>([]);
+    const [pendingVideoDelete, setPendingVideoDelete] = useState<string | null>(null);
+
+    // Refresh the video list whenever this tab gains focus
+    useFocusEffect(
+        useCallback(() => {
+            let cancelled = false;
+            listSeizureVideos().then(v => { if (!cancelled) setVideos(v); });
+            return () => { cancelled = true; };
+        }, [])
+    );
+
+    const handleShareVideo = async (video: SeizureVideo) => {
+        try {
+            if (!(await Sharing.isAvailableAsync())) {
+                Alert.alert('Sharing unavailable', 'Sharing is not available on this device.');
+                return;
+            }
+            await Sharing.shareAsync(getVideoUri(video.fileName), {
+                mimeType: 'video/mp4',
+                dialogTitle: 'Share seizure video',
+            });
+        } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Could not share the video.');
+        }
+    };
+
+    const confirmVideoDelete = async () => {
+        if (!pendingVideoDelete) return;
+        const fileName = pendingVideoDelete;
+        setPendingVideoDelete(null);
+        try {
+            await deleteSeizureVideo(fileName);
+            setVideos(v => v.filter(x => x.fileName !== fileName));
+        } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Could not delete the video.');
+        }
+    };
+
+    const formatVideoDuration = (total: number) => {
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return m > 0 ? `${m}m ${s}s` : `${s}s`;
+    };
 
     // Fetch Date Logic: Minimum of 30 days, 90 days, or Jan 1st of current year.
     useEffect(() => {
@@ -135,7 +184,7 @@ export default function ReviewScreen() {
                 const durationMins = (ep.duration_seconds / 60).toFixed(2);
 
                 // Escape notes/calmedBy for CSV (quotes)
-                const safeNotes = ep.notes ? `"${ep.notes.replace(/"/g, '""')}"` : "";
+                const safeNotes = ep.notes ? `"${('\t' + ep.notes).replace(/"/g, '""')}"` : "";
                 const safeCalm = ep.calmed_by ? `"${ep.calmed_by}"` : "";
 
                 csvContent += `Storm,${dateStr},${timeStr},${durationMins},,${safeCalm},${safeNotes}\n`;
@@ -523,8 +572,72 @@ export default function ReviewScreen() {
                             )}
                         </View>
 
+                        {/* Seizure Videos (stored locally on this device) */}
+                        <View className="bg-[#1a1a1a] p-5 rounded-2xl mb-6 border border-gray-800">
+                            <Text className="text-white text-lg font-bold mb-1 font-quicksand">Seizure Videos</Text>
+                            <Text className="text-gray-400 text-xs mb-4 font-quicksand">
+                                Recorded during storms and saved only on this device. Share a video to send it to your healthcare professional.
+                            </Text>
+
+                            {videos.length === 0 ? (
+                                <Text className="text-gray-400 font-quicksand text-center py-4">
+                                    No videos yet. While tracking a storm, tap “Record Video” on the Tracker tab.
+                                </Text>
+                            ) : (
+                                videos.map((video) => {
+                                    const recordedDate = new Date(video.recordedAt);
+                                    return (
+                                        <View
+                                            key={video.fileName}
+                                            className="bg-[#2a2a2a] p-4 rounded-xl mb-3"
+                                        >
+                                            <View className="flex-row justify-between items-center mb-3">
+                                                <View className="flex-1">
+                                                    <Text className="text-white font-bold font-quicksand">
+                                                        {recordedDate.toLocaleDateString()} {recordedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                    </Text>
+                                                    <Text className="text-gray-400 text-xs font-quicksand">
+                                                        {formatVideoDuration(video.durationSeconds)} recording
+                                                        {video.stormSecondsAtStart > 0 ? ` · started ${formatVideoDuration(video.stormSecondsAtStart)} into the storm` : ''}
+                                                    </Text>
+                                                </View>
+                                            </View>
+                                            <View className="flex-row gap-3">
+                                                <TouchableOpacity
+                                                    className="flex-1 bg-lantern-marine p-3 rounded-full items-center border border-lantern-light/60"
+                                                    onPress={() => handleShareVideo(video)}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Share video recorded ${recordedDate.toLocaleString()}`}
+                                                    accessibilityHint="Opens the share sheet to send this video, for example to a healthcare professional"
+                                                >
+                                                    <Text className="text-white font-bold font-quicksand text-sm">Share</Text>
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
+                                                    className="px-5 p-3 rounded-full items-center border border-red-900/60"
+                                                    onPress={() => setPendingVideoDelete(video.fileName)}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Delete video recorded ${recordedDate.toLocaleString()}`}
+                                                >
+                                                    <Text className="text-red-400 font-bold font-quicksand text-sm">Delete</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                        </View>
+                                    );
+                                })
+                            )}
+                        </View>
+
                     </ScrollView>
                 )}
+
+                {/* Confirm video delete */}
+                <ConfirmModal
+                    visible={pendingVideoDelete !== null}
+                    title="Delete this video?"
+                    message="The recording will be permanently removed from this device. This cannot be undone."
+                    onConfirm={confirmVideoDelete}
+                    onCancel={() => setPendingVideoDelete(null)}
+                />
             </View>
         </ImageBackground>
     );

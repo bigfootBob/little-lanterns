@@ -132,6 +132,7 @@ Tap Review to show stats over time. Show these to your health professional.`,
         backupErrorTitle: 'Backup Failed',
         restoreSuccessTitle: 'Restore Successful',
         restoreSuccessMessage: 'We found your existing account! Your data has been securely restored.',
+        loginError: 'Sign-in failed. Please try again.',
     },
     de: { // German
         startTracking: 'TRACKING STARTEN',
