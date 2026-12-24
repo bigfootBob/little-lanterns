@@ -31,6 +31,18 @@ type GILog = {
     type: number;
 };
 
+/**
+ * Quotes a value for CSV and neutralises spreadsheet formula injection:
+ * values starting with = + - @ (or tab/CR) are prefixed with a single quote
+ * so Excel/Sheets treat them as text rather than executing them.
+ */
+const csvField = (value: unknown): string => {
+    if (value === null || value === undefined || value === '') return '';
+    let text = String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+};
+
 export default function ReviewScreen() {
     const insets = useSafeAreaInsets();
     const { childId } = useChild();
@@ -51,24 +63,26 @@ export default function ReviewScreen() {
     // Refresh the video list whenever this tab gains focus
     useFocusEffect(
         useCallback(() => {
+            if (!childId) { setVideos([]); return; }
             let cancelled = false;
-            listSeizureVideos().then(v => { if (!cancelled) setVideos(v); });
+            listSeizureVideos(childId).then(v => { if (!cancelled) setVideos(v); });
             return () => { cancelled = true; };
-        }, [])
+        }, [childId])
     );
 
     const handleShareVideo = async (video: SeizureVideo) => {
         try {
             if (!(await Sharing.isAvailableAsync())) {
-                Alert.alert('Sharing unavailable', 'Sharing is not available on this device.');
+                Alert.alert(i18n.t('sharingUnavailableTitle'), i18n.t('sharingUnavailableMessage'));
                 return;
             }
             await Sharing.shareAsync(getVideoUri(video.fileName), {
                 mimeType: 'video/mp4',
-                dialogTitle: 'Share seizure video',
+                dialogTitle: i18n.t('videoShareDialogTitle'),
             });
-        } catch (e: any) {
-            Alert.alert('Error', e?.message ?? 'Could not share the video.');
+        } catch (e) {
+            console.error('Video share failed:', e);
+            Alert.alert(i18n.t('errorTitle'), i18n.t('videoShareError'));
         }
     };
 
@@ -79,8 +93,9 @@ export default function ReviewScreen() {
         try {
             await deleteSeizureVideo(fileName);
             setVideos(v => v.filter(x => x.fileName !== fileName));
-        } catch (e: any) {
-            Alert.alert('Error', e?.message ?? 'Could not delete the video.');
+        } catch (e) {
+            console.error('Video delete failed:', e);
+            Alert.alert(i18n.t('errorTitle'), i18n.t('videoDeleteError'));
         }
     };
 
@@ -183,9 +198,8 @@ export default function ReviewScreen() {
                 const timeStr = ep.timestamp.toLocaleTimeString();
                 const durationMins = (ep.duration_seconds / 60).toFixed(2);
 
-                // Escape notes/calmedBy for CSV (quotes)
-                const safeNotes = ep.notes ? `"${('\t' + ep.notes).replace(/"/g, '""')}"` : "";
-                const safeCalm = ep.calmed_by ? `"${ep.calmed_by}"` : "";
+                const safeNotes = csvField(ep.notes);
+                const safeCalm = csvField(ep.calmed_by);
 
                 csvContent += `Storm,${dateStr},${timeStr},${durationMins},,${safeCalm},${safeNotes}\n`;
             });
@@ -200,22 +214,28 @@ export default function ReviewScreen() {
 
             // Generate File
             const fileName = `LittleLanterns_Export_${Date.now()}.csv`;
-            const filePath = `${FileSystem.documentDirectory}${fileName}`;
+            // Temporary cache (not backed up), removed once sharing finishes, so
+            // exported health data doesn't pile up on the device.
+            const filePath = `${FileSystem.cacheDirectory}${fileName}`;
 
             await FileSystem.writeAsStringAsync(filePath, csvContent, {
                 encoding: FileSystem.EncodingType.UTF8
             });
 
             // Share File
-            const isAvailable = await Sharing.isAvailableAsync();
-            if (isAvailable) {
-                await Sharing.shareAsync(filePath, {
-                    dialogTitle: 'Export Little Lanterns Data',
-                    mimeType: 'text/csv',
-                    UTI: 'public.comma-separated-values-text'
-                });
-            } else {
-                Alert.alert("Sharing is not available on this platform.");
+            try {
+                const isAvailable = await Sharing.isAvailableAsync();
+                if (isAvailable) {
+                    await Sharing.shareAsync(filePath, {
+                        dialogTitle: 'Export Little Lanterns Data',
+                        mimeType: 'text/csv',
+                        UTI: 'public.comma-separated-values-text'
+                    });
+                } else {
+                    Alert.alert("Sharing is not available on this platform.");
+                }
+            } finally {
+                await FileSystem.deleteAsync(filePath, { idempotent: true });
             }
 
         } catch (error) {
@@ -574,14 +594,14 @@ export default function ReviewScreen() {
 
                         {/* Seizure Videos (stored locally on this device) */}
                         <View className="bg-[#1a1a1a] p-5 rounded-2xl mb-6 border border-gray-800">
-                            <Text className="text-white text-lg font-bold mb-1 font-quicksand">Seizure Videos</Text>
+                            <Text className="text-white text-lg font-bold mb-1 font-quicksand">{i18n.t('videosTitle')}</Text>
                             <Text className="text-gray-400 text-xs mb-4 font-quicksand">
-                                Recorded during storms and saved only on this device. Share a video to send it to your healthcare professional.
+                                {i18n.t('videosSubtitle')}
                             </Text>
 
                             {videos.length === 0 ? (
                                 <Text className="text-gray-400 font-quicksand text-center py-4">
-                                    No videos yet. While tracking a storm, tap “Record Video” on the Tracker tab.
+                                    {i18n.t('videosEmpty')}
                                 </Text>
                             ) : (
                                 videos.map((video) => {
@@ -597,8 +617,8 @@ export default function ReviewScreen() {
                                                         {recordedDate.toLocaleDateString()} {recordedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                     </Text>
                                                     <Text className="text-gray-400 text-xs font-quicksand">
-                                                        {formatVideoDuration(video.durationSeconds)} recording
-                                                        {video.stormSecondsAtStart > 0 ? ` · started ${formatVideoDuration(video.stormSecondsAtStart)} into the storm` : ''}
+                                                        {i18n.t('videoLength', { duration: formatVideoDuration(video.durationSeconds) })}
+                                                        {video.stormSecondsAtStart > 0 ? i18n.t('videoStartedInto', { duration: formatVideoDuration(video.stormSecondsAtStart) }) : ''}
                                                     </Text>
                                                 </View>
                                             </View>
@@ -607,18 +627,18 @@ export default function ReviewScreen() {
                                                     className="flex-1 bg-lantern-marine p-3 rounded-full items-center border border-lantern-light/60"
                                                     onPress={() => handleShareVideo(video)}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`Share video recorded ${recordedDate.toLocaleString()}`}
-                                                    accessibilityHint="Opens the share sheet to send this video, for example to a healthcare professional"
+                                                    accessibilityLabel={i18n.t('videoShareA11y', { date: recordedDate.toLocaleString() })}
+                                                    accessibilityHint={i18n.t('videoShareHint')}
                                                 >
-                                                    <Text className="text-white font-bold font-quicksand text-sm">Share</Text>
+                                                    <Text className="text-white font-bold font-quicksand text-sm">{i18n.t('videoShare')}</Text>
                                                 </TouchableOpacity>
                                                 <TouchableOpacity
                                                     className="px-5 p-3 rounded-full items-center border border-red-900/60"
                                                     onPress={() => setPendingVideoDelete(video.fileName)}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`Delete video recorded ${recordedDate.toLocaleString()}`}
+                                                    accessibilityLabel={i18n.t('videoDeleteA11y', { date: recordedDate.toLocaleString() })}
                                                 >
-                                                    <Text className="text-red-400 font-bold font-quicksand text-sm">Delete</Text>
+                                                    <Text className="text-red-400 font-bold font-quicksand text-sm">{i18n.t('deleteLog')}</Text>
                                                 </TouchableOpacity>
                                             </View>
                                         </View>
@@ -633,8 +653,8 @@ export default function ReviewScreen() {
                 {/* Confirm video delete */}
                 <ConfirmModal
                     visible={pendingVideoDelete !== null}
-                    title="Delete this video?"
-                    message="The recording will be permanently removed from this device. This cannot be undone."
+                    title={i18n.t('videoDeleteTitle')}
+                    message={i18n.t('videoDeleteMessage')}
                     onConfirm={confirmVideoDelete}
                     onCancel={() => setPendingVideoDelete(null)}
                 />

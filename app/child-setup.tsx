@@ -6,17 +6,22 @@ import { useState } from 'react';
 import { ImageBackground, Keyboard, KeyboardAvoidingView, Platform, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoogleSignin, GoogleSigninButton } from '@react-native-google-signin/google-signin';
+import * as Crypto from 'expo-crypto';
 import { useChild } from '../hooks/use-child';
 import { auth, db } from '../firebaseConfig';
+import { ensureInviteCodeRegistered, isInviteCodeAvailable, lookupInviteCode } from '../lib/inviteCodes';
 
 type Tab = 'create' | 'join';
 
 // 8 characters from a 32-character alphabet (excludes ambiguous chars like 0/O, 1/I)
 // gives ~1.1 trillion combinations, making brute-force guessing infeasible.
+// Uses a cryptographically secure random source; 32 divides 256 evenly, so
+// `byte % 32` has no modulo bias.
 const generateInviteCode = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = Crypto.getRandomBytes(8);
     let code = 'LL-';
-    for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < 8; i++) code += chars[bytes[i] % chars.length];
     return code;
 };
 
@@ -64,7 +69,8 @@ export default function ChildSetupScreen() {
             // Otherwise stay on this screen so they can create/join a profile
         } catch (e: any) {
             if (e.code !== 'SIGN_IN_CANCELLED') {
-                setError(e.message);
+                console.error('Google sign-in failed:', e);
+                setError('Sign-in failed. Please try again.');
             }
         } finally {
             setGoogleLoading(false);
@@ -80,7 +86,12 @@ export default function ChildSetupScreen() {
         setError('');
         try {
             const uid = auth.currentUser.uid;
-            const code = generateInviteCode();
+            // Pick a code nobody else has registered (collisions are very
+            // unlikely, but the inviteCodes rules won't let us overwrite one).
+            let code = generateInviteCode();
+            for (let i = 0; i < 5 && !(await isInviteCodeAvailable(code)); i++) {
+                code = generateInviteCode();
+            }
 
             const docRef = await addDoc(collection(db, 'children'), {
                 name,
@@ -90,11 +101,13 @@ export default function ChildSetupScreen() {
                 createdAt: serverTimestamp(),
             });
 
+            await ensureInviteCodeRegistered(docRef.id, code);
             await migrateExistingData(uid, docRef.id);
             await setChild(docRef.id, name, code);
             router.replace('/(tabs)');
         } catch (e: any) {
-            setError(e.message);
+            console.error(e);
+            setError('Something went wrong. Please check your connection and try again.');
         } finally {
             setLoading(false);
         }
@@ -104,22 +117,28 @@ export default function ChildSetupScreen() {
         const code = inviteCode.trim().toUpperCase();
         if (!code) { setError('Please enter an invite code.'); return; }
         if (!auth.currentUser) { setError('Not signed in. Please restart the app.'); return; }
+        // The approving caregiver sees the requester's verified email, so a
+        // join request needs a Google sign-in (Firestore rules enforce this).
+        if (!auth.currentUser.email || !auth.currentUser.emailVerified) {
+            setError('Please sign in with Google above first, so the caregiver can see who is asking to join.');
+            return;
+        }
 
         setLoading(true);
         setError('');
         try {
             const uid = auth.currentUser.uid;
-            const q = query(collection(db, 'children'), where('inviteCode', '==', code));
-            const result = await getDocs(q);
+            // Codes are looked up by exact value in /inviteCodes; the children
+            // collection can no longer be searched by invite code.
+            const childId = await lookupInviteCode(code);
+            const childDoc = childId ? await getDoc(doc(db, 'children', childId)) : null;
+            const data = childDoc?.exists() ? childDoc.data() : null;
 
-            if (result.empty) {
+            if (!childDoc || !data) {
                 setError('Invite code not found. Check with the primary caregiver.');
                 setLoading(false);
                 return;
             }
-
-            const childDoc = result.docs[0];
-            const data = childDoc.data();
 
             if ((data.caregivers as string[]).includes(uid)) {
                 // Already an approved caregiver for this child — go straight in.
@@ -134,13 +153,14 @@ export default function ChildSetupScreen() {
             // before this account is added to the caregivers list.
             await setDoc(doc(db, 'children', childDoc.id, 'joinRequests', uid), {
                 uid,
-                requesterEmail: auth.currentUser.email ?? null,
+                requesterEmail: auth.currentUser.email,
                 requestedAt: serverTimestamp(),
             });
 
             setPendingChildId(childDoc.id);
         } catch (e: any) {
-            setError(e.message);
+            console.error(e);
+            setError('Something went wrong. Please check your connection and try again.');
         } finally {
             setLoading(false);
         }
@@ -164,7 +184,8 @@ export default function ChildSetupScreen() {
 
             setError('Still waiting for a caregiver to approve your request.');
         } catch (e: any) {
-            setError(e.message);
+            console.error(e);
+            setError('Something went wrong. Please check your connection and try again.');
         } finally {
             setCheckingApproval(false);
         }
@@ -348,9 +369,11 @@ async function migrateExistingData(uid: string, childId: string) {
         try {
             const q = query(collection(db, coll), where('userId', '==', uid));
             const snap = await getDocs(q);
-            await Promise.all(snap.docs.map(d =>
-                updateDoc(d.ref, { childId, addedBy: uid })
-            ));
+            // Only stamp legacy docs that have no childId yet; never move
+            // records that already belong to a child profile.
+            await Promise.all(snap.docs
+                .filter(d => !d.data().childId)
+                .map(d => updateDoc(d.ref, { childId, addedBy: uid })));
         } catch (e) {
             console.error(`Migration failed for ${coll}:`, e);
         }

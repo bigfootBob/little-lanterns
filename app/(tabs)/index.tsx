@@ -119,10 +119,11 @@ export default function App() {
       } else {
         throw new Error('No ID Token found');
       }
-    } catch (error: any) {
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
       setLoginModalVisible(false);
       setStatusModalType('error');
-      setStatusModalMessage(i18n.t('loginError') ?? 'Sign-in failed. Please try again.');
+      setStatusModalMessage(i18n.t('loginError'));
       setStatusModalVisible(true);
     } finally {
       setIsLinking(false);
@@ -170,7 +171,8 @@ export default function App() {
 
       // Error Modal
       setStatusModalType('error');
-      setStatusModalMessage(e.message);
+      console.error(e);
+      setStatusModalMessage(i18n.t('genericError'));
       setStatusModalVisible(true);
     }
   };
@@ -300,11 +302,11 @@ export default function App() {
                     className="mt-4 flex-row items-center bg-[#1a3749]/90 px-6 py-3 rounded-full border border-lantern-light/60"
                     onPress={() => setRecorderVisible(true)}
                     accessibilityRole="button"
-                    accessibilityLabel="Record video of this episode"
-                    accessibilityHint="Opens the camera. The video is saved to this device only."
+                    accessibilityLabel={i18n.t('recordVideoA11y')}
+                    accessibilityHint={i18n.t('recordVideoHint')}
                   >
                     <View className="w-3 h-3 rounded-full bg-red-500 mr-2" />
-                    <Text className="text-white font-bold font-quicksand">Record Video</Text>
+                    <Text className="text-white font-bold font-quicksand">{i18n.t('recordVideo')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
@@ -522,11 +524,12 @@ export default function App() {
         {/* Seizure video recorder pop-over (local-only recording) */}
         <SeizureRecorder
           visible={recorderVisible}
+          childId={childId}
           stormSeconds={seconds}
           onClose={() => setRecorderVisible(false)}
           onSaved={() => {
             setStatusModalType('success');
-            setStatusModalMessage('Video saved to this device. You can view and share it from the Review tab.');
+            setStatusModalMessage(i18n.t('videoSaved'));
             setStatusModalVisible(true);
           }}
           onError={(message) => {

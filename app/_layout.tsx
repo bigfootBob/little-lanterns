@@ -17,6 +17,7 @@ import { GoogleAuthProvider, signInAnonymously, signInWithCredential } from 'fir
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { ChildContext } from '../hooks/use-child';
 import { auth, db } from '../firebaseConfig';
+import { ensureInviteCodeRegistered } from '../lib/inviteCodes';
 
 GoogleSignin.configure({
     webClientId: '551704278731-mcrfljd8ullhn3prljlqamhdm1g05132.apps.googleusercontent.com',
@@ -88,6 +89,8 @@ export default function RootLayout() {
                             setChildId(cachedId);
                             setChildName(snap.data().name);
                             setInviteCode(snap.data().inviteCode);
+                            ensureInviteCodeRegistered(cachedId, snap.data().inviteCode)
+                                .catch(err => console.warn('Invite code backfill failed:', err));
                         } else {
                             await AsyncStorage.removeItem('@child_id');
                         }
@@ -103,6 +106,8 @@ export default function RootLayout() {
                             setChildId(d.id);
                             setChildName(d.data().name);
                             setInviteCode(d.data().inviteCode);
+                            ensureInviteCodeRegistered(d.id, d.data().inviteCode)
+                                .catch(err => console.warn('Invite code backfill failed:', err));
                             foundId = d.id;
                         }
                     }
