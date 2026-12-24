@@ -18,7 +18,7 @@ never weaken the Firestore rules to make something work.
 | Task | Read |
 |---|---|
 | Finding where something lives, app startup, auth, navigation, Firebase calls | [references/architecture.md](references/architecture.md) |
-| Anything touching Firestore data, sharing/joining, or `firestore.rules` | [references/data-and-rules.md](references/data-and-rules.md) |
+| Anything touching data, sharing/joining, `firestore.rules`, or the home server | [references/data-and-rules.md](references/data-and-rules.md) and `docs/self-hosted-server.md` |
 | Writing or reviewing UI or app code (i18n, accessibility, errors, local files) | [references/conventions.md](references/conventions.md) |
 
 ## Must-do checks
@@ -38,10 +38,13 @@ never weaken the Firestore rules to make something work.
 
 - `security-fixes`: the 2026-12 security work (new rules, `inviteCodes`, recording feature). Not yet
   merged into `main`; the rules are not yet deployed.
-- A self-hosted option is planned: a `DataStore` interface with Firebase and PocketBase backends, a
-  care log, and Frigate camera events as *suggested* entries. A `self-hosted` branch exists only on the
-  user's home server and was started from `main`. Before working on it, check it includes `security-fixes`.
-  PocketBase access rules should copy the **current** `firestore.rules`, and the rules test cases
-  double as a spec for them.
+- `storage-options` (from `security-fixes`): the `DataStore` layer, the "My own server" (PocketBase)
+  option in setup and Preferences, the offline queue, and copying data between backends. The app side
+  is built; the PocketBase server is built by the session on the user's home server to match
+  `docs/self-hosted-server.md`, which lists 27 rule tests it must pass.
+- Still planned: care log (feeds, diapers, sleep, growth, meds given-by-whom), Frigate camera events
+  as *suggested* entries, a fall/slump alert. New data must go through `DataStore` in both backends.
+- An older `self-hosted` branch exists only on the home server (started from `main`); prefer
+  `storage-options`.
 - The security history is in `Little-Lanterns-Security-Accessibility-Scan.md` (repo root), including
   open items that need the Firebase console.

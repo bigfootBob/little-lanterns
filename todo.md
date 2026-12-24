@@ -1,6 +1,6 @@
 # Little Lanterns: to-do
 
-Updated 2026-12-23. Items left from the December security work (branch `security-fixes`, commit `713a81f`).
+Updated 2026-12-23. Items from the December security work (`security-fixes`) and the home-server option (`storage-options`).
 Order within each section is the suggested order. Tick the box when done.
 
 ## Before the next app release
@@ -38,10 +38,12 @@ Order within each section is the suggested order. Tick the box when done.
 
 | Done | Item | Where | Details |
 |---|---|---|---|
-| ☐ | Switch the server clone to `security-fixes` | Server: `~/workspace/little-lanterns` | `git fetch origin && git switch security-fixes && npm install` |
-| ☐ | Rebuild `self-hosted` on top of `security-fixes` | Server | It started from `main`, so it lacks the new rules and the recording feature. Recreate or rebase it. |
+| ☐ | Switch the server clone to `storage-options` | Server: `~/workspace/little-lanterns` | `git fetch origin && git switch storage-options && npm install`. Replaces the old `self-hosted` branch. |
+| ☐ | Build the PocketBase server to the spec | Server: Docker | `docs/self-hosted-server.md`: collections, access rules, HTTPS via Tailscale, backups, health check. |
+| ☐ | Run the 27 server rule tests | Server | Listed in the spec; script them against a test instance, not live data. |
+| ☐ | Test the app against the server | Phone + server | Setup with "My own server"; create/join/approve; add entries at home and away (Tailscale off) and check they send later; switch cloud → server and back; logout with unsent entries. |
+| ☐ | Translate the new setup / Preferences strings | `app/i18n.ts` | ~50 new English keys (storage*, server*, pref*, switch*); add de, it, es, da, uk. |
+| ☐ | Decide: live updates over realtime instead of polling | App + server | The app polls every 15 s. PocketBase realtime would need an EventSource polyfill (`react-native-sse`). |
 | ☐ | Install the Firebase CLI and Java 21+ | Server | Needed for `.claude/skills/little-lanterns/scripts/test-rules.sh`. |
 | ☐ | Copy the personal Claude rules file to the server | Server: `~/.claude/CLAUDE.md` | So Claude there also uses one table row per item. |
-| ☐ | Decide: save to both cloud and home server, or either one? | Decision | Both means two-way sync and conflict handling; either-or plus an offline queue is much simpler. |
-| ☐ | Decide how families work across backends | Decision | A caregiver on the cloud can't join a child stored on the home server. Sign-in and invites must be part of `DataStore`. |
 | ☐ | Give the Frigate bridge its own narrow account | PocketBase | It should only create *suggested* entries, never read health data. |

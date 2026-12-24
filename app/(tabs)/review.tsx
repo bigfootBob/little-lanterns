@@ -1,7 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useFocusEffect } from 'expo-router';
-import { collection, onSnapshot, orderBy, query, Timestamp, where } from 'firebase/firestore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Dimensions, ImageBackground, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
@@ -10,7 +9,7 @@ import ConfirmModal from '../../components/ConfirmModal';
 import { getCalmLabel, getCategoryForCalmKey } from '../../constants/calmCategories';
 import { useChild } from '../../hooks/use-child';
 import { deleteSeizureVideo, getVideoUri, listSeizureVideos, SeizureVideo } from '../../lib/videoStorage';
-import { auth, db } from '../../firebaseConfig';
+import { useStore } from '../../hooks/use-store';
 import i18n from '../i18n';
 
 const screenWidth = Dimensions.get('window').width;
@@ -46,6 +45,7 @@ const csvField = (value: unknown): string => {
 export default function ReviewScreen() {
     const insets = useSafeAreaInsets();
     const { childId } = useChild();
+    const { store } = useStore();
     const [selectedFilter, setSelectedFilter] = useState<FilterType>('30');
 
     // Raw Data
@@ -121,48 +121,29 @@ export default function ReviewScreen() {
 
         if (!childId) return;
 
-        const unsubEpisodes = onSnapshot(
-            query(
-                collection(db, "episodes"),
-                where("childId", "==", childId),
-                where("timestamp", ">=", Timestamp.fromDate(minDate)),
-                orderBy("timestamp", "asc")
-            ),
-            (snapshot) => {
-                setAllEpisodes(snapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data(),
-                    timestamp: doc.data().timestamp.toDate(),
-                } as Episode)));
+        // Charts need a real date on every entry.
+        const withDate = <T extends { timestamp: Date | null }>(records: T[]) =>
+            records.map(r => ({ ...r, timestamp: r.timestamp ?? new Date() }));
+
+        const unsubEpisodes = store.subscribeRecords(
+            'episodes', childId, { since: minDate, order: 'asc' },
+            (records) => {
+                setAllEpisodes(withDate(records) as Episode[]);
                 setIsLoading(false);
             },
-            (error) => {
-                console.error("Error fetching episodes:", error);
-                setIsLoading(false);
-            }
+            () => setIsLoading(false),
         );
 
-        const unsubGI = onSnapshot(
-            query(
-                collection(db, "gi_logs"),
-                where("childId", "==", childId),
-                where("timestamp", ">=", Timestamp.fromDate(minDate)),
-                orderBy("timestamp", "asc")
-            ),
-            (snapshot) => {
-                setAllGILogs(snapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data(),
-                    timestamp: doc.data().timestamp.toDate(),
-                } as GILog)));
-            }
+        const unsubGI = store.subscribeRecords(
+            'gi_logs', childId, { since: minDate, order: 'asc' },
+            (records) => setAllGILogs(withDate(records) as GILog[]),
         );
 
         return () => {
             unsubEpisodes();
             unsubGI();
         };
-    }, [childId]);
+    }, [childId, store]);
 
     // 1. FILTERING
     const { filteredEpisodes, filteredGI, filterStartDate } = useMemo(() => {

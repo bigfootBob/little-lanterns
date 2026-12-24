@@ -1,18 +1,22 @@
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, linkWithCredential } from 'firebase/auth';
-import { arrayUnion, collection, DocumentReference, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, updateDoc, where, writeBatch, Timestamp } from 'firebase/firestore';
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ImageBackground, Linking, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import StatusModal from '../../components/StatusModal';
 import { CALM_CATEGORIES } from '../../constants/calmCategories';
 import { useChild } from '../../hooks/use-child';
-import { auth, db } from '../../firebaseConfig';
+import { auth } from '../../firebaseConfig';
+import { useStore } from '../../hooks/use-store';
+import { JoinRequest } from '../../lib/data/types';
 import i18n from '../i18n';
 
 export default function TipsScreen() {
     const insets = useSafeAreaInsets();
     const { childId, childName, inviteCode } = useChild();
+    const { store } = useStore();
+    const router = useRouter();
     const handleCopyCode = async () => {
         if (!inviteCode) return;
         await Share.share({ message: `Join me on Little Lanterns! Use invite code: ${inviteCode}` });
@@ -26,38 +30,23 @@ export default function TipsScreen() {
     const [isLinking, setIsLinking] = useState(false);
 
     // Pending caregiver join requests awaiting approval
-    type JoinRequest = { id: string; requesterEmail: string | null };
     const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
     const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
 
     useEffect(() => {
         if (!childId) { setJoinRequests([]); return; }
-        const q = query(
-            collection(db, 'children', childId, 'joinRequests'),
-            orderBy('requestedAt', 'asc')
-        );
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            setJoinRequests(snapshot.docs.map((d) => ({
-                id: d.id,
-                requesterEmail: (d.data().requesterEmail as string | null) ?? null,
-            })));
-        });
-        return () => unsubscribe();
-    }, [childId]);
+        return store.subscribeJoinRequests(childId, setJoinRequests);
+    }, [childId, store]);
 
-    const handleApproveRequest = async (requesterUid: string) => {
+    const handleApproveRequest = async (requesterId: string) => {
         if (!childId) return;
-        setProcessingRequestId(requesterUid);
+        setProcessingRequestId(requesterId);
         try {
-            await updateDoc(doc(db, 'children', childId), {
-                caregivers: arrayUnion(requesterUid),
-            });
-            await deleteDoc(doc(db, 'children', childId, 'joinRequests', requesterUid));
-        } catch (error: any) {
+            await store.approveJoinRequest(childId, requesterId);
+        } catch (error) {
             console.error('Error approving join request:', error);
             setStatusModalType('error');
             setStatusModalTitle('Approval Failed');
-            console.error(error);
             setStatusModalMessage(i18n.t('genericError'));
             setStatusModalVisible(true);
         } finally {
@@ -65,12 +54,12 @@ export default function TipsScreen() {
         }
     };
 
-    const handleDenyRequest = async (requesterUid: string) => {
+    const handleDenyRequest = async (requesterId: string) => {
         if (!childId) return;
-        setProcessingRequestId(requesterUid);
+        setProcessingRequestId(requesterId);
         try {
-            await deleteDoc(doc(db, 'children', childId, 'joinRequests', requesterUid));
-        } catch (error: any) {
+            await store.denyJoinRequest(childId, requesterId);
+        } catch (error) {
             console.error('Error denying join request:', error);
         } finally {
             setProcessingRequestId(null);
@@ -138,26 +127,10 @@ export default function TipsScreen() {
                     text: i18n.t('confirmClear'),
                     style: 'destructive',
                     onPress: async () => {
-                        if (!auth.currentUser) return;
+                        if (!childId) return;
                         setIsLinking(true);
                         try {
-                            if (!childId) return;
-                            const collectionsToClear = ['episodes', 'gi_logs', 'health_notes'];
-
-                            // Firestore batches are capped at 500 writes, so
-                            // delete in chunks; otherwise a long history would
-                            // fail and leave all the data in place.
-                            const refs: DocumentReference[] = [];
-                            for (const coll of collectionsToClear) {
-                                const q = query(collection(db, coll), where('childId', '==', childId));
-                                const snapshot = await getDocs(q);
-                                snapshot.forEach((d) => refs.push(d.ref));
-                            }
-                            for (let i = 0; i < refs.length; i += 450) {
-                                const batch = writeBatch(db);
-                                refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
-                                await batch.commit();
-                            }
+                            await store.deleteAllRecords(childId);
 
                             setStatusModalType('success');
                             setStatusModalTitle(i18n.t('clearSuccessTitle'));
@@ -180,7 +153,7 @@ export default function TipsScreen() {
     };
 
     const handleSeedData = async () => {
-        if (!auth.currentUser || !childId) return;
+        if (!childId) return;
         setIsLinking(true);
         setStatusModalMessage('Generating 90 days of sample data...');
         setStatusModalTitle('Seeding Data');
@@ -188,68 +161,39 @@ export default function TipsScreen() {
         setStatusModalVisible(true);
 
         try {
-            const uid = auth.currentUser.uid;
-            const batch = writeBatch(db);
-
             // Helpers for random generation
             const now = new Date();
             const ninetyDaysAgo = new Date(now);
             ninetyDaysAgo.setDate(now.getDate() - 90);
 
-            const getRandomDate = () => {
-                const date = new Date(ninetyDaysAgo.getTime() + Math.random() * (now.getTime() - ninetyDaysAgo.getTime()));
-                return Timestamp.fromDate(date);
-            };
+            const getRandomDate = () =>
+                new Date(ninetyDaysAgo.getTime() + Math.random() * (now.getTime() - ninetyDaysAgo.getTime()));
 
             const getRandomItem = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
-            
+
             // Extract calm keys from CALM_CATEGORIES
             const calmKeys = CALM_CATEGORIES.flatMap(cat => cat.options.map(opt => opt.key));
 
-            // Generate ~30 Episodes
-            const numEpisodes = 30 + Math.floor(Math.random() * 10);
-            for (let i = 0; i < numEpisodes; i++) {
-                const epRef = collection(db, 'episodes');
-                batch.set(doc(epRef), {
-                    userId: uid,
-                    childId,
-                    addedBy: uid,
+            const writes: Promise<void>[] = [];
+            // ~30 episodes, ~20 GI logs, ~15 health notes
+            for (let i = 0, n = 30 + Math.floor(Math.random() * 10); i < n; i++) {
+                writes.push(store.addRecord('episodes', childId, {
                     duration_seconds: Math.floor(Math.random() * (45 * 60)) + 60, // 1 to 45 mins
                     calmed_by: Math.random() > 0.3 ? getRandomItem(calmKeys) : null, // 70% chance of calm factor
                     notes: Math.random() > 0.5 ? 'Sample generated note.' : '',
                     variant: 'LoF',
-                    timestamp: getRandomDate()
-                });
+                }, getRandomDate()));
             }
-
-            // Generate ~20 GI Logs
-            const numGILogs = 20 + Math.floor(Math.random() * 10);
-            for (let i = 0; i < numGILogs; i++) {
-                const giRef = collection(db, 'gi_logs');
-                batch.set(doc(giRef), {
-                    userId: uid,
-                    childId,
-                    addedBy: uid,
+            for (let i = 0, n = 20 + Math.floor(Math.random() * 10); i < n; i++) {
+                writes.push(store.addRecord('gi_logs', childId, {
                     type: Math.floor(Math.random() * 7) + 1, // 1-7
                     notes: Math.random() > 0.7 ? 'Sample GI Note' : '',
-                    timestamp: getRandomDate()
-                });
+                }, getRandomDate()));
             }
-
-            // Generate ~15 Health Notes
-            const numNotes = 15 + Math.floor(Math.random() * 5);
-            for (let i = 0; i < numNotes; i++) {
-                const notesRef = collection(db, 'health_notes');
-                batch.set(doc(notesRef), {
-                    userId: uid,
-                    childId,
-                    addedBy: uid,
-                    note: 'Routine generated sample note.',
-                    timestamp: getRandomDate()
-                });
+            for (let i = 0, n = 15 + Math.floor(Math.random() * 5); i < n; i++) {
+                writes.push(store.addRecord('health_notes', childId, { note: 'Routine generated sample note.' }, getRandomDate()));
             }
-
-            await batch.commit();
+            await Promise.all(writes);
 
             setStatusModalTitle('Success');
             setStatusModalMessage('Sample data successfully seeded!');
@@ -328,30 +272,35 @@ export default function TipsScreen() {
                             Pending Requests
                         </Text>
                         {joinRequests.map((req) => (
-                            <View key={req.id} className="w-full bg-[#2a2a2a] rounded-2xl p-4 mb-3 border border-gray-700">
+                            <View key={req.userId} className="w-full bg-[#2a2a2a] rounded-2xl p-4 mb-3 border border-gray-700">
                                 <Text className="text-white font-quicksand mb-3 text-center">
-                                    {req.requesterEmail
-                                        ? `${req.requesterEmail} wants to join as a caregiver`
+                                    {req.email
+                                        ? `${req.email} wants to join as a caregiver`
                                         : 'Unverified request (no email). Only approve if you are sure who this is.'}
                                 </Text>
+                                {req.email && !req.emailVerified ? (
+                                    <Text className="text-amber-400 text-xs font-quicksand mb-3 text-center">
+                                        {i18n.t('serverEmailUnverified')}
+                                    </Text>
+                                ) : null}
                                 <View className="flex-row gap-3 justify-center">
                                     <TouchableOpacity
                                         className="flex-1 bg-transparent p-3 rounded-full items-center border border-gray-500"
-                                        onPress={() => handleDenyRequest(req.id)}
-                                        disabled={processingRequestId === req.id}
+                                        onPress={() => handleDenyRequest(req.userId)}
+                                        disabled={processingRequestId === req.userId}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Deny caregiver request from ${req.requesterEmail ?? 'this person'}`}
-                                        accessibilityState={{ disabled: processingRequestId === req.id, busy: processingRequestId === req.id }}
+                                        accessibilityLabel={`Deny caregiver request from ${req.email ?? 'this person'}`}
+                                        accessibilityState={{ disabled: processingRequestId === req.userId, busy: processingRequestId === req.userId }}
                                     >
                                         <Text className="text-gray-300 font-bold font-quicksand">Deny</Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity
                                         className="flex-1 bg-[#00C851] p-3 rounded-full items-center border border-green-400"
-                                        onPress={() => handleApproveRequest(req.id)}
-                                        disabled={processingRequestId === req.id}
+                                        onPress={() => handleApproveRequest(req.userId)}
+                                        disabled={processingRequestId === req.userId}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Approve caregiver request from ${req.requesterEmail ?? 'this person'}`}
-                                        accessibilityState={{ disabled: processingRequestId === req.id, busy: processingRequestId === req.id }}
+                                        accessibilityLabel={`Approve caregiver request from ${req.email ?? 'this person'}`}
+                                        accessibilityState={{ disabled: processingRequestId === req.userId, busy: processingRequestId === req.userId }}
                                     >
                                         <Text className="text-white font-bold font-quicksand">Approve</Text>
                                     </TouchableOpacity>
@@ -361,8 +310,18 @@ export default function TipsScreen() {
                     </View>
                 )}
 
-                {/* Google Backup Section */}
-                {!isLinkedToGoogle ? (
+                {/* Preferences (where data is kept) */}
+                <TouchableOpacity
+                    className="bg-[#1a1a1a]/80 p-4 rounded-2xl w-full border border-gray-700 items-center mb-6"
+                    onPress={() => router.push('/preferences' as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={i18n.t('preferencesOpen')}
+                >
+                    <Text className="text-white font-bold font-quicksand">{i18n.t('preferencesOpen')}</Text>
+                </TouchableOpacity>
+
+                {/* Google Backup Section (cloud only) */}
+                {store.kind === 'cloud' && !isLinkedToGoogle ? (
                     <View className="bg-[#1a1a1a]/80 p-6 rounded-3xl w-full border border-gray-700 items-center">
                         <Text className="text-amber-500 text-lg font-bold mb-2 font-quicksand text-center">
                             Secure Your Data
@@ -385,14 +344,16 @@ export default function TipsScreen() {
                     </View>
                 ) : (
                     <View className="w-full">
-                        <View className="bg-green-900/40 p-6 rounded-3xl w-full border border-green-700 items-center mt-4">
-                            <Text className="text-green-400 text-lg font-bold mb-2 font-quicksand text-center">
-                                Account Secured
-                            </Text>
-                            <Text className="text-green-200/80 text-sm font-quicksand text-center leading-relaxed">
-                                Your tracker data is safely backed up to your Google Account.
-                            </Text>
-                        </View>
+                        {store.kind === 'cloud' ? (
+                            <View className="bg-green-900/40 p-6 rounded-3xl w-full border border-green-700 items-center mt-4">
+                                <Text className="text-green-400 text-lg font-bold mb-2 font-quicksand text-center">
+                                    Account Secured
+                                </Text>
+                                <Text className="text-green-200/80 text-sm font-quicksand text-center leading-relaxed">
+                                    Your tracker data is safely backed up to your Google Account.
+                                </Text>
+                            </View>
+                        ) : null}
 
                         <TouchableOpacity
                             className="mt-8 border border-red-900/50 bg-red-950/30 p-4 rounded-xl items-center w-[80%] self-center"

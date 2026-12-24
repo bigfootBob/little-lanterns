@@ -1,4 +1,8 @@
-# Data model and Firestore rules
+# Data model and access rules
+
+The same data model exists in two backends: **Firestore** (below) and a family's **PocketBase** home
+server (`docs/self-hosted-server.md`, snake_case fields: `child`, `added_by`, `invite_code`,
+`created_by`). Both must enforce the same guarantees. Change them together.
 
 Data belongs to a **child profile**, not a user. Anyone whose uid is in the child's `caregivers` can
 read and write that child's records.

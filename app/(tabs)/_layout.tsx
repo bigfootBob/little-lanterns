@@ -8,9 +8,11 @@ import i18n from '../i18n';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import { signInAnonymously } from 'firebase/auth';
-import { Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { auth } from '../../firebaseConfig';
+import { useChild } from '../../hooks/use-child';
+import { useStore } from '../../hooks/use-store';
+import { offlineQueue } from '../../lib/data/offlineQueue';
 
 const TabIcon = ({ source, focused }: { source: any; focused: boolean }) => (
     <View
@@ -40,19 +42,37 @@ export default function TabLayout() {
     const [modalVisible, setModalVisible] = React.useState(Platform.OS === 'web');
     const [privacyModalVisible, setPrivacyModalVisible] = React.useState(false);
 
-    const isLinkedToGoogle = auth.currentUser?.providerData.some(
-        (p) => p.providerId === 'google.com'
-    ) ?? false;
+    const { store } = useStore();
+    const { clearChild } = useChild();
 
-    const handleLogout = async () => {
+    // Home-server users are always signed in with their server account;
+    // cloud users can log out once they've linked Google.
+    const canLogout = store.kind === 'server'
+        || (auth.currentUser?.providerData.some((p) => p.providerId === 'google.com') ?? false);
+
+    const doLogout = async () => {
         try {
-            await GoogleSignin.signOut();
-            await signInAnonymously(auth);
-            await AsyncStorage.removeItem('@child_id');
+            if (store.kind === 'cloud') await GoogleSignin.signOut();
+            await store.signOut();
+            await clearChild();
             router.replace('/child-setup' as any);
         } catch (e) {
             console.error('Logout failed:', e);
         }
+    };
+
+    const handleLogout = async () => {
+        // Entries still queued for the home server would be lost.
+        const pending = store.kind === 'server' ? await offlineQueue.pendingCount() : 0;
+        if (pending === 0) { await doLogout(); return; }
+        Alert.alert(
+            i18n.t('logoutPendingTitle'),
+            i18n.t('logoutPendingMessage', { count: pending }),
+            [
+                { text: i18n.t('cancel'), style: 'cancel' },
+                { text: i18n.t('logout'), style: 'destructive', onPress: doLogout },
+            ],
+        );
     };
 
     React.useEffect(() => {
@@ -137,13 +157,13 @@ export default function TabLayout() {
             {/* Footer Links */}
             <View className="absolute bottom-[60px] w-full flex-row justify-center items-center">
                 <TouchableOpacity
-                    onPress={isLinkedToGoogle ? handleLogout : () => router.push('/(tabs)/tips')}
+                    onPress={canLogout ? handleLogout : () => router.push('/(tabs)/tips')}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     accessibilityRole="button"
-                    accessibilityLabel={isLinkedToGoogle ? 'Logout' : 'Login'}
+                    accessibilityLabel={i18n.t(canLogout ? 'logout' : 'login')}
                 >
                     <Text className="text-white/80 font-quicksand underline text-sm">
-                        {isLinkedToGoogle ? 'Logout' : 'Login'}
+                        {i18n.t(canLogout ? 'logout' : 'login')}
                     </Text>
                 </TouchableOpacity>
                 <Text className="text-white/50 mx-3">|</Text>

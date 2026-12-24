@@ -1,10 +1,14 @@
-import React, { createContext, useContext } from 'react';
+import { createContext, useContext } from 'react';
+import { ChildProfile } from '../lib/data/types';
 
 type ChildContextType = {
     childId: string | null;
     childName: string | null;
     inviteCode: string | null;
-    setChild: (id: string, name: string, code: string) => Promise<void>;
+    /** Opens a child profile (and remembers it on this phone). */
+    setChild: (child: ChildProfile) => Promise<void>;
+    /** Forgets the open profile (logout, switching account). */
+    clearChild: () => Promise<void>;
 };
 
 export const ChildContext = createContext<ChildContextType>({
@@ -12,6 +16,7 @@ export const ChildContext = createContext<ChildContextType>({
     childName: null,
     inviteCode: null,
     setChild: async () => {},
+    clearChild: async () => {},
 });
 
 export const useChild = () => useContext(ChildContext);

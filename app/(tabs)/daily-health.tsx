@@ -1,13 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, where } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { Alert, ImageBackground, Keyboard, Modal, ScrollView, SectionList, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ConfirmModal from '../../components/ConfirmModal';
 import StatusModal from '../../components/StatusModal';
 import { useChild } from '../../hooks/use-child';
-import { auth, db } from '../../firebaseConfig';
+import { useStore } from '../../hooks/use-store';
+import { HealthNote } from '../../lib/data/types';
 import i18n from '../i18n';
 
 // Helper to map frequency to time slots with better distribution
@@ -44,6 +44,7 @@ const getSlotLabel = (date: Date) => {
 export default function DailyHealthScreen() {
     const insets = useSafeAreaInsets();
     const { childId } = useChild();
+    const { store } = useStore();
     const [medFrequency, setMedFrequency] = useState(0);
     const [isSetup, setIsSetup] = useState(false);
     // Track which doses are given. Key is the index of the dose.
@@ -58,7 +59,7 @@ export default function DailyHealthScreen() {
 
     // Notes State
     const [note, setNote] = useState('');
-    const [notesHistory, setNotesHistory] = useState<any[]>([]);
+    const [notesHistory, setNotesHistory] = useState<HealthNote[]>([]);
     const [notesModalVisible, setNotesModalVisible] = useState(false);
     const [confirmVisible, setConfirmVisible] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -71,21 +72,10 @@ export default function DailyHealthScreen() {
     useEffect(() => {
         loadSettings();
 
-        // Real-time listener for health notes for current user
-        const q = query(
-            collection(db, "health_notes"),
-            where("childId", "==", childId),
-            orderBy("timestamp", "desc")
-        );
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const fetchedNotes = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            }));
-            setNotesHistory(fetchedNotes);
-        });
-        return () => unsubscribe();
-    }, [childId]);
+        // Live list of this child's health notes
+        if (!childId) { setNotesHistory([]); return; }
+        return store.subscribeRecords('health_notes', childId, { order: 'desc' }, setNotesHistory);
+    }, [childId, store]);
 
     const loadSettings = async () => {
         try {
@@ -175,13 +165,10 @@ export default function DailyHealthScreen() {
         });
 
         // Log this action securely into the Firestore Note History
-        if (!childId || !auth.currentUser) return;
+        if (!childId) return;
         try {
-            await addDoc(collection(db, "health_notes"), {
-                childId,
-                addedBy: auth.currentUser.uid,
+            await store.addRecord('health_notes', childId, {
                 note: `Medication ${!isCurrentlyGiven ? 'Given: ' : 'Unchecked: '} ${slotLabel}`,
-                timestamp: serverTimestamp(),
             });
         } catch (e) {
             console.error('Failed to log medication note', e);
@@ -231,12 +218,8 @@ export default function DailyHealthScreen() {
         if (!note.trim()) return;
 
         try {
-            await addDoc(collection(db, "health_notes"), {
-                childId,
-                addedBy: auth.currentUser?.uid,
-                note: note.trim(),
-                timestamp: serverTimestamp(),
-            });
+            if (!childId) return;
+            await store.addRecord('health_notes', childId, { note: note.trim() });
             setNote('');
             Keyboard.dismiss();
 
@@ -261,15 +244,10 @@ export default function DailyHealthScreen() {
         return weekStart;
     };
 
-    const groupNotesByWeek = (notes: any[]) => {
-        const groups: { [key: string]: any[] } = {};
+    const groupNotesByWeek = (notes: HealthNote[]) => {
+        const groups: { [key: string]: HealthNote[] } = {};
         notes.forEach(note => {
-            let date = new Date();
-            if (note.timestamp && note.timestamp.seconds) {
-                date = new Date(note.timestamp.seconds * 1000);
-            } else if (note.timestamp && typeof note.timestamp.toMillis === 'function') {
-                date = new Date(note.timestamp.toMillis());
-            }
+            const date = note.timestamp ?? new Date();
 
             const weekStart = getWeekStartDate(date);
             const key = weekStart.toDateString(); // Unique key for the week
@@ -297,7 +275,7 @@ export default function DailyHealthScreen() {
         if (!pendingDeleteId) return;
         setConfirmVisible(false);
         try {
-            await deleteDoc(doc(db, 'health_notes', pendingDeleteId));
+            await store.deleteRecord('health_notes', pendingDeleteId);
         } catch (e: any) {
             setStatusModalType('error');
             console.error(e);
@@ -307,13 +285,8 @@ export default function DailyHealthScreen() {
         setPendingDeleteId(null);
     };
 
-    const renderNoteItem = ({ item }: { item: any }) => {
-        let date = new Date();
-        if (item.timestamp && item.timestamp.seconds) {
-            date = new Date(item.timestamp.seconds * 1000);
-        } else if (item.timestamp && typeof item.timestamp.toMillis === 'function') {
-            date = new Date(item.timestamp.toMillis());
-        }
+    const renderNoteItem = ({ item }: { item: HealthNote }) => {
+        const date = item.timestamp ?? new Date();
 
         return (
             <View className="bg-[#2a2a2a] p-4 rounded-xl mb-3 flex-row items-center justify-between">

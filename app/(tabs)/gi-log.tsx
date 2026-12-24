@@ -1,4 +1,3 @@
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, where } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { Dimensions, ImageBackground, Modal, ScrollView, SectionList, Text, TouchableOpacity, View } from 'react-native';
 import ImageViewing from "react-native-image-viewing";
@@ -6,22 +5,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ConfirmModal from '../../components/ConfirmModal';
 import StatusModal from '../../components/StatusModal';
 import { useChild } from '../../hooks/use-child';
-import { auth, db } from '../../firebaseConfig';
+import { useStore } from '../../hooks/use-store';
+import { GILog } from '../../lib/data/types';
 import i18n from '../i18n';
 
 const { width: screenWidth, height: deviceHeight } = Dimensions.get('window');
 
-type StoolLog = {
-    id: string;
-    type: number;
-    timestamp: any; // Firestore timestamp
-};
+type StoolLog = GILog;
 
 const BRISTOL_TYPES = [1, 2, 3, 4, 5, 6, 7];
 
 export default function GILogScreen() {
     const insets = useSafeAreaInsets();
     const { childId } = useChild();
+    const { store } = useStore();
     const [selectedType, setSelectedType] = useState<number | null>(null);
     const [logs, setLogs] = useState<StoolLog[]>([]);
 
@@ -41,32 +38,16 @@ export default function GILogScreen() {
     const [historyModalVisible, setHistoryModalVisible] = useState(false);
 
     useEffect(() => {
-        if (!childId) return;
-        const q = query(
-            collection(db, "gi_logs"),
-            where("childId", "==", childId),
-            orderBy("timestamp", "desc")
-        );
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const fetchedLogs: StoolLog[] = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            } as StoolLog));
-            setLogs(fetchedLogs);
-        });
-        return () => unsubscribe();
-    }, [childId]);
+        if (!childId) { setLogs([]); return; }
+        return store.subscribeRecords('gi_logs', childId, { order: 'desc' }, setLogs);
+    }, [childId, store]);
 
     const handleSave = async () => {
         if (!selectedType) return;
 
         try {
-            await addDoc(collection(db, "gi_logs"), {
-                childId,
-                addedBy: auth.currentUser?.uid,
-                type: selectedType,
-                timestamp: serverTimestamp(),
-            });
+            if (!childId) return;
+            await store.addRecord('gi_logs', childId, { type: selectedType });
             setSelectedType(null);
 
             // Success Modal
@@ -101,7 +82,7 @@ export default function GILogScreen() {
     const groupLogsByWeek = (logs: StoolLog[]) => {
         const groups: { [key: string]: StoolLog[] } = {};
         logs.forEach(log => {
-            const date = log.timestamp ? new Date(log.timestamp.seconds * 1000) : new Date();
+            const date = log.timestamp ?? new Date();
             const weekStart = getWeekStartDate(date);
             const key = weekStart.toDateString(); // Unique key for the week
             if (!groups[key]) groups[key] = [];
@@ -130,7 +111,7 @@ export default function GILogScreen() {
         if (!pendingDeleteId) return;
         setConfirmVisible(false);
         try {
-            await deleteDoc(doc(db, 'gi_logs', pendingDeleteId));
+            await store.deleteRecord('gi_logs', pendingDeleteId);
         } catch (e: any) {
             setStatusModalType('error');
             console.error(e);
@@ -141,7 +122,7 @@ export default function GILogScreen() {
     };
 
     const renderLogItem = ({ item }: { item: StoolLog }) => {
-        const date = item.timestamp ? new Date(item.timestamp.seconds * 1000) : new Date();
+        const date = item.timestamp ?? new Date();
         return (
             <View className="bg-[#2a2a2a] p-4 rounded-xl mb-3 flex-row items-center justify-between">
                 <View className="flex-row items-center flex-1">
