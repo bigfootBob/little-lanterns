@@ -12,6 +12,8 @@ import * as FileSystem from 'expo-file-system/legacy';
  */
 
 export type SeizureVideo = {
+    /** Child profile the recording belongs to; only shown for that child */
+    childId?: string;
     /** File name inside the seizure-videos directory, e.g. "storm-2026-07-17T101530.mp4" */
     fileName: string;
     /** ISO timestamp of when the recording finished */
@@ -54,6 +56,7 @@ export function getVideoUri(fileName: string): string {
  * permanent app storage and records its metadata. Returns the saved entry.
  */
 export async function saveSeizureVideo(
+    childId: string,
     tempUri: string,
     durationSeconds: number,
     stormSecondsAtStart: number,
@@ -68,6 +71,7 @@ export async function saveSeizureVideo(
     await FileSystem.moveAsync({ from: tempUri, to: VIDEO_DIR + fileName });
 
     const entry: SeizureVideo = {
+        childId,
         fileName,
         recordedAt: new Date().toISOString(),
         durationSeconds,
@@ -82,10 +86,12 @@ export async function saveSeizureVideo(
 }
 
 /**
- * Lists saved recordings (newest first). Entries whose file has gone missing
- * (e.g. cleared by the OS or a reinstall) are pruned from the index.
+ * Lists the given child's saved recordings (newest first), so someone who
+ * signs in to a different profile on a shared phone doesn't see them.
+ * Entries whose file has gone missing (e.g. cleared by the OS or a
+ * reinstall) are pruned from the index.
  */
-export async function listSeizureVideos(): Promise<SeizureVideo[]> {
+export async function listSeizureVideos(childId: string): Promise<SeizureVideo[]> {
     const index = await readIndex();
     const existing: SeizureVideo[] = [];
     for (const entry of index) {
@@ -95,7 +101,7 @@ export async function listSeizureVideos(): Promise<SeizureVideo[]> {
     if (existing.length !== index.length) {
         await writeIndex(existing);
     }
-    return existing;
+    return existing.filter(v => v.childId === childId);
 }
 
 export async function deleteSeizureVideo(fileName: string): Promise<void> {

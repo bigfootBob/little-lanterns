@@ -9,6 +9,7 @@ rules_version = '2';
 // Data model assumed (from app/ source):
 //   children/{childId}            { name, inviteCode, caregivers: [uid, ...], createdBy, createdAt }
 //   children/{childId}/joinRequests/{uid}  { uid, requesterEmail, requestedAt }
+//   inviteCodes/{code}            { childId, createdBy }  (code -> child lookup)
 //   episodes/{id}, gi_logs/{id}, health_notes/{id}   each has a `childId` field
 //     pointing back at the owning child, plus `addedBy`.
 //
@@ -24,6 +25,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Optional free-text field: absent, null, or a string up to `max` chars.
+    function optionalText(data, field, max) {
+      return !(field in data) || data[field] == null
+        || (data[field] is string && data[field].size() <= max);
+    }
+
     function isCaregiver(childId) {
       return isSignedIn()
         && exists(/databases/$(database)/documents/children/$(childId))
@@ -31,32 +38,57 @@ service cloud.firestore {
     }
 
     match /children/{childId} {
-      // get: any signed-in user may fetch a child doc by ID (needed for
-      // invite-code lookup flows in the app).
-      // list: restricted to queries that filter by the caller's own uid in the
-      // caregivers array, so a user cannot enumerate all children or harvest
-      // invite codes belonging to other families.
+      // get: any signed-in user may fetch a child doc by its (unguessable,
+      // auto-generated) ID. Needed by the join flow, which resolves an invite
+      // code to a childId via /inviteCodes and then reads the child doc.
+      // list: only queries that are provably limited to children the caller
+      // is a caregiver of, i.e. where('caregivers', 'array-contains', uid).
+      // This stops anyone enumerating children or harvesting invite codes.
       allow get: if isSignedIn();
       allow list: if isSignedIn()
-        && request.query.filters.size() > 0;
+        && request.auth.uid in resource.data.caregivers;
 
       // Creating a new child profile: only allowed as the sole initial
       // caregiver (prevents a client from creating a doc pre-populated with
       // someone else's uid).
       allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['name', 'inviteCode', 'caregivers', 'createdBy', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.matches('^LL-[A-Z2-9]{8}$')
         && request.resource.data.caregivers is list
         && request.resource.data.caregivers == [request.auth.uid]
         && request.resource.data.createdBy == request.auth.uid;
 
       // Updates (e.g. approving a join request by adding a uid to
-      // `caregivers`) are restricted to existing caregivers.
-      allow update: if isCaregiver(childId);
+      // `caregivers`, or renaming) are restricted to existing caregivers.
+      // createdBy, createdAt and inviteCode are immutable, so a caregiver
+      // can't rewrite who created the profile or swap the code.
+      allow update: if isCaregiver(childId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caregivers', 'name'])
+        && request.resource.data.caregivers is list
+        && request.resource.data.caregivers.size() >= 1
+        && request.resource.data.caregivers.size() <= 20
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100;
       allow delete: if false;
 
       match /joinRequests/{requesterUid} {
         // A user may only create/read/cancel their OWN pending request.
+        // The email shown to the approving caregiver must be the requester's
+        // own verified sign-in email, so nobody can pose as "grandma@...".
+        // (Anonymous accounts have no email, so joining requires Google.)
         allow create: if isSignedIn() && request.auth.uid == requesterUid
-          && request.resource.data.uid == requesterUid;
+          && exists(/databases/$(database)/documents/children/$(childId))
+          && request.resource.data.keys().hasOnly(['uid', 'requesterEmail', 'requestedAt'])
+          && request.resource.data.uid == requesterUid
+          && request.auth.token.email != null
+          && request.auth.token.email_verified == true
+          && request.resource.data.requesterEmail == request.auth.token.email
+          && request.resource.data.requestedAt == request.time;
         allow get: if isSignedIn() && request.auth.uid == requesterUid;
         // Existing caregivers can list all pending requests to approve/deny.
         allow list: if isCaregiver(childId);
@@ -67,20 +99,85 @@ service cloud.firestore {
       }
     }
 
+    // Invite codes: doc ID is the code itself, { childId, createdBy }.
+    // Lookup is by exact code only (get), never by listing, so codes cannot
+    // be enumerated. A code can only be registered by a caregiver of that
+    // child, and only if it matches the code stored on the child doc.
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isCaregiver(request.resource.data.childId)
+        && request.resource.data.createdBy == request.auth.uid
+        && get(/databases/$(database)/documents/children/$(request.resource.data.childId)).data.inviteCode == code;
+      allow update, delete: if false;
+    }
+
     // Health data collections — all keyed by a `childId` field.
+    //
+    // Legacy docs (written before child profiles existed) have only `userId`.
+    // Their author may read them, and may stamp a `childId` onto them once —
+    // see migrateExistingData in app/child-setup.tsx — but only for a child
+    // they are a caregiver of, and without changing any other field.
+    function isLegacyAuthor() {
+      return isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    function isLegacyMigration() {
+      return isLegacyAuthor()
+        && !('childId' in resource.data)
+        && isCaregiver(request.resource.data.childId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['childId', 'addedBy'])
+        && request.resource.data.addedBy == request.auth.uid;
+    }
+
     match /episodes/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId);
-      allow create: if isCaregiver(request.resource.data.childId);
+      allow read: if isCaregiver(resource.data.childId) || isLegacyAuthor();
+      // Updates may not move a record to a child the caller doesn't care for,
+      // and may not change who added it.
+      allow update: if (isCaregiver(resource.data.childId)
+          && isCaregiver(request.resource.data.childId)
+          && request.resource.data.get('addedBy', null) == resource.data.get('addedBy', null)
+        && optionalText(request.resource.data, 'notes', 5000)
+        && optionalText(request.resource.data, 'calmed_by', 5000))
+        || isLegacyMigration();
+      allow delete: if isCaregiver(resource.data.childId);
+      // New records must be attributed to the person actually writing them.
+      allow create: if isCaregiver(request.resource.data.childId)
+        && request.resource.data.addedBy == request.auth.uid
+        && optionalText(request.resource.data, 'notes', 5000)
+        && optionalText(request.resource.data, 'calmed_by', 5000);
     }
 
     match /gi_logs/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId);
-      allow create: if isCaregiver(request.resource.data.childId);
+      allow read: if isCaregiver(resource.data.childId) || isLegacyAuthor();
+      // Updates may not move a record to a child the caller doesn't care for,
+      // and may not change who added it.
+      allow update: if (isCaregiver(resource.data.childId)
+          && isCaregiver(request.resource.data.childId)
+          && request.resource.data.get('addedBy', null) == resource.data.get('addedBy', null)
+        && optionalText(request.resource.data, 'notes', 5000))
+        || isLegacyMigration();
+      allow delete: if isCaregiver(resource.data.childId);
+      // New records must be attributed to the person actually writing them.
+      allow create: if isCaregiver(request.resource.data.childId)
+        && request.resource.data.addedBy == request.auth.uid
+        && optionalText(request.resource.data, 'notes', 5000);
     }
 
     match /health_notes/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId);
-      allow create: if isCaregiver(request.resource.data.childId);
+      allow read: if isCaregiver(resource.data.childId) || isLegacyAuthor();
+      // Updates may not move a record to a child the caller doesn't care for,
+      // and may not change who added it.
+      allow update: if (isCaregiver(resource.data.childId)
+          && isCaregiver(request.resource.data.childId)
+          && request.resource.data.get('addedBy', null) == resource.data.get('addedBy', null)
+        && optionalText(request.resource.data, 'note', 5000))
+        || isLegacyMigration();
+      allow delete: if isCaregiver(resource.data.childId);
+      // New records must be attributed to the person actually writing them.
+      allow create: if isCaregiver(request.resource.data.childId)
+        && request.resource.data.addedBy == request.auth.uid
+        && optionalText(request.resource.data, 'note', 5000);
     }
 
     // Deny everything else by default.

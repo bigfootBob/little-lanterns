@@ -1,6 +1,6 @@
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, linkWithCredential } from 'firebase/auth';
-import { arrayUnion, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, updateDoc, where, writeBatch, Timestamp } from 'firebase/firestore';
+import { arrayUnion, collection, DocumentReference, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, updateDoc, where, writeBatch, Timestamp } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { Alert, ImageBackground, Linking, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -57,7 +57,8 @@ export default function TipsScreen() {
             console.error('Error approving join request:', error);
             setStatusModalType('error');
             setStatusModalTitle('Approval Failed');
-            setStatusModalMessage(error.message);
+            console.error(error);
+            setStatusModalMessage(i18n.t('genericError'));
             setStatusModalVisible(true);
         } finally {
             setProcessingRequestId(null);
@@ -119,7 +120,8 @@ export default function TipsScreen() {
             console.error(error);
             setStatusModalType('error');
             setStatusModalTitle(i18n.t('backupErrorTitle'));
-            setStatusModalMessage(error.message);
+            console.error(error);
+            setStatusModalMessage(i18n.t('genericError'));
             setStatusModalVisible(true);
         } finally {
             setIsLinking(false);
@@ -139,19 +141,23 @@ export default function TipsScreen() {
                         if (!auth.currentUser) return;
                         setIsLinking(true);
                         try {
-                            const batch = writeBatch(db);
-
+                            if (!childId) return;
                             const collectionsToClear = ['episodes', 'gi_logs', 'health_notes'];
 
+                            // Firestore batches are capped at 500 writes, so
+                            // delete in chunks; otherwise a long history would
+                            // fail and leave all the data in place.
+                            const refs: DocumentReference[] = [];
                             for (const coll of collectionsToClear) {
                                 const q = query(collection(db, coll), where('childId', '==', childId));
                                 const snapshot = await getDocs(q);
-                                snapshot.forEach((doc) => {
-                                    batch.delete(doc.ref);
-                                });
+                                snapshot.forEach((d) => refs.push(d.ref));
                             }
-
-                            await batch.commit();
+                            for (let i = 0; i < refs.length; i += 450) {
+                                const batch = writeBatch(db);
+                                refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+                                await batch.commit();
+                            }
 
                             setStatusModalType('success');
                             setStatusModalTitle(i18n.t('clearSuccessTitle'));
@@ -161,7 +167,8 @@ export default function TipsScreen() {
                             console.error('Error clearing data:', error);
                             setStatusModalType('error');
                             setStatusModalTitle(i18n.t('clearErrorTitle'));
-                            setStatusModalMessage(error.message);
+                            console.error(error);
+                            setStatusModalMessage(i18n.t('genericError'));
                             setStatusModalVisible(true);
                         } finally {
                             setIsLinking(false);
@@ -173,7 +180,7 @@ export default function TipsScreen() {
     };
 
     const handleSeedData = async () => {
-        if (!auth.currentUser) return;
+        if (!auth.currentUser || !childId) return;
         setIsLinking(true);
         setStatusModalMessage('Generating 90 days of sample data...');
         setStatusModalTitle('Seeding Data');
@@ -205,6 +212,8 @@ export default function TipsScreen() {
                 const epRef = collection(db, 'episodes');
                 batch.set(doc(epRef), {
                     userId: uid,
+                    childId,
+                    addedBy: uid,
                     duration_seconds: Math.floor(Math.random() * (45 * 60)) + 60, // 1 to 45 mins
                     calmed_by: Math.random() > 0.3 ? getRandomItem(calmKeys) : null, // 70% chance of calm factor
                     notes: Math.random() > 0.5 ? 'Sample generated note.' : '',
@@ -219,6 +228,8 @@ export default function TipsScreen() {
                 const giRef = collection(db, 'gi_logs');
                 batch.set(doc(giRef), {
                     userId: uid,
+                    childId,
+                    addedBy: uid,
                     type: Math.floor(Math.random() * 7) + 1, // 1-7
                     notes: Math.random() > 0.7 ? 'Sample GI Note' : '',
                     timestamp: getRandomDate()
@@ -231,6 +242,8 @@ export default function TipsScreen() {
                 const notesRef = collection(db, 'health_notes');
                 batch.set(doc(notesRef), {
                     userId: uid,
+                    childId,
+                    addedBy: uid,
                     note: 'Routine generated sample note.',
                     timestamp: getRandomDate()
                 });
@@ -244,7 +257,8 @@ export default function TipsScreen() {
             console.error('Error seeding data:', error);
             setStatusModalType('error');
             setStatusModalTitle('Seeding Failed');
-            setStatusModalMessage(error.message);
+            console.error(error);
+            setStatusModalMessage(i18n.t('genericError'));
         } finally {
             setIsLinking(false);
             // Hide modal after a few seconds
@@ -316,7 +330,9 @@ export default function TipsScreen() {
                         {joinRequests.map((req) => (
                             <View key={req.id} className="w-full bg-[#2a2a2a] rounded-2xl p-4 mb-3 border border-gray-700">
                                 <Text className="text-white font-quicksand mb-3 text-center">
-                                    {req.requesterEmail ?? 'Someone'} wants to join as a caregiver
+                                    {req.requesterEmail
+                                        ? `${req.requesterEmail} wants to join as a caregiver`
+                                        : 'Unverified request (no email). Only approve if you are sure who this is.'}
                                 </Text>
                                 <View className="flex-row gap-3 justify-center">
                                     <TouchableOpacity

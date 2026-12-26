@@ -52,3 +52,65 @@ No hardcoded API keys/secrets, `eval`, `dangerouslySetInnerHTML`, plaintext HTTP
 **Verified:** `npx tsc --noEmit` and `npx eslint` both run clean (0 type errors, 0 lint errors — only pre-existing warnings unrelated to these changes remain).
 
 Not done: a full Expo SDK major-version upgrade (flagged above, deliberately left for a dedicated test pass) and deploying the new `firestore.rules` (needs your Firebase CLI access).
+
+---
+
+# Follow-up security review: 2026-12-23
+
+Scope: full repo on the `security-fixes` branch (app, Firestore rules, Cloud Functions, git history).
+Rules were checked in the local Firestore emulator (offline `demo-` project): 35 allow/deny tests,
+all passing. Nothing has been deployed.
+
+## Fixed in code
+
+**Firestore rules**
+- **Records could be moved into another family's log (High).** An update only checked the record's
+  *old* child, so anyone could log an entry on their own child and then change its `childId` to
+  someone else's child, inserting fake medical entries. Updates now require being a caregiver of
+  both the old and the new child.
+- **Join requests could show a fake email (High).** The email the approving caregiver sees was
+  whatever the requester typed, so someone could pose as a relative. It must now match the
+  requester's verified Google sign-in email. Anonymous accounts can no longer send join requests.
+  The app asks them to sign in with Google first.
+- **Records could be attributed to someone else (Medium).** `addedBy` must now be the writer's own
+  uid and can't be changed later. This matters for the planned "med given by whom" feature.
+- **Any caregiver could rewrite a child profile (Medium).** Updates are limited to `caregivers`
+  (1–20 people) and `name`. `createdBy`, `createdAt` and `inviteCode` can't be changed.
+- **No input validation (Low).** New child profiles must have a valid name and a code in the
+  `LL-XXXXXXXX` format, with no extra fields. Free-text fields are capped at 5,000 characters.
+
+**App**
+- **Invite codes used `Math.random()` (Low).** They now use a cryptographically secure source (`expo-crypto`).
+- **"Delete all data" failed past 500 records (Medium, privacy).** Firestore batches allow at most
+  500 writes, so a long history errored out and nothing was deleted. Deletes now run in chunks.
+- **CSV exports were left on the device (Medium, privacy).** Every export left a copy in the app's
+  documents folder, which phone backups include. Exports now go to the temporary cache and are
+  deleted after sharing.
+- **Seizure videos were visible across profiles (Medium, privacy).** On a shared phone, the next
+  person to sign in saw the previous family's videos. Videos are now tied to the child.
+- **Raw error messages shown to users (Low).** Nine screens showed internal Firebase errors. They
+  now show a friendly message and log the details instead.
+
+## Needs action outside the code
+
+1. **Restrict the Firebase API keys.** Two keys appear in git history (one removed in `9c5ee95`, one
+   in `eas.json` until `cc60c22`). Firebase web keys aren't secret by design, but in the Google Cloud
+   console limit each key to the app's bundle ID / package name and to the Firebase APIs it uses.
+   Delete the old key if it's no longer used.
+2. **Turn on Firebase App Check.** Without it, anyone with the key can script unlimited anonymous
+   accounts against the project. The rules protect the data, but not against spam or cost.
+3. **Account deletion.** Apple requires apps that create accounts (Google sign-in) to offer in-app
+   account deletion (App Store guideline 5.1.1(v)). "Delete all data" removes records but not the
+   account, child profile, invite code or local videos.
+4. **Old 4-character invite codes.** Child profiles created before July 2026 may still have short
+   codes. They still need caregiver approval to join, but consider letting caregivers generate a new code.
+5. **`backend/functions` re-engagement campaign.** It reads a `users` collection that the app never
+   writes and the rules don't allow. It does nothing today. Remove it, or review its privacy
+   implications before wiring it up (push notifications from a health app).
+6. **`.gitignore` lists `eas.json` but it is tracked.** It currently holds no secrets. Keep it that
+   way and use EAS secrets for anything sensitive.
+
+## Deploy order
+
+Deploy the rules (`firebase deploy --only firestore:rules`) before releasing the app build. Older
+app versions will lose invite-code joins until they update, and joining now needs Google sign-in.

@@ -246,7 +246,8 @@ export default function DailyHealthScreen() {
             setStatusModalVisible(true);
         } catch (e: any) {
             setStatusModalType('error');
-            setStatusModalMessage(e.message);
+            console.error(e);
+            setStatusModalMessage(i18n.t('genericError'));
             setStatusModalVisible(true);
         }
     };
@@ -299,7 +300,8 @@ export default function DailyHealthScreen() {
             await deleteDoc(doc(db, 'health_notes', pendingDeleteId));
         } catch (e: any) {
             setStatusModalType('error');
-            setStatusModalMessage(e.message);
+            console.error(e);
+            setStatusModalMessage(i18n.t('genericError'));
             setStatusModalVisible(true);
         }
         setPendingDeleteId(null);

@@ -7,6 +7,12 @@ node_modules/
 .expo/
 dist/
 web-build/
+
+# Build artifacts / packaged web exports
+*.zip
+*.apk
+*.aab
+*.ipa
 expo-env.d.ts
 
 # Native
@@ -43,9 +49,18 @@ app-example
 /ios
 /android
 
-# Firebase config
+# Firebase config & local tooling state
 google-services.json
 GoogleService-Info.plist
+.firebase/
+firebase-debug*.log
+firestore-debug*.log
+ui-debug*.log
+*-service-account*.json
+serviceAccount*.json
+
+# Cloud Functions build output
+backend/functions/lib/
 
 # EAS build config (contains secrets)
 eas.json
