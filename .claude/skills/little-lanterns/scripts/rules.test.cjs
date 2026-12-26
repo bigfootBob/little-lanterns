@@ -90,6 +90,24 @@ const expectDenied = (label, fn) => check(label, false, fn);
   await expectAllowed('alice reads child A episodes (childId query)', () => F.getDocs(F.query(F.collection(alice, 'episodes'), F.where('childId', '==', childA.id))));
   await expectAllowed('alice deletes her episode', () => F.deleteDoc(F.doc(alice, 'episodes', epA.id)));
 
+  // moving to a home server: a locked profile takes nothing new
+  const childDoc = (db) => F.doc(db, 'children', childA.id);
+  await expectDenied('mallory locks child A', () => F.updateDoc(childDoc(mallory), { movedAt: F.serverTimestamp() }));
+  await expectDenied('alice deletes her code while not moving', () => F.deleteDoc(F.doc(alice, 'inviteCodes', codeA)));
+  await expectDenied('alice locks with a made-up time', () => F.updateDoc(childDoc(alice), { movedAt: new Date(0) }));
+  await expectAllowed('alice locks child A', () => F.updateDoc(childDoc(alice), { movedAt: F.serverTimestamp() }));
+  for (const coll of ['episodes', 'gi_logs', 'health_notes']) {
+    await expectDenied(`alice adds to locked child (${coll})`, () => F.addDoc(F.collection(alice, coll), { childId: childA.id, addedBy: 'alice', timestamp: F.serverTimestamp() }));
+  }
+  await expectDenied('join request for locked child', () => jr(client('carol', 'carol@example.com'), 'carol', 'carol@example.com'));
+  await expectDenied('mallory deletes alice\'s code', () => F.deleteDoc(F.doc(mallory, 'inviteCodes', codeA)));
+  await expectDenied('mallory unlocks child A', () => F.updateDoc(childDoc(mallory), { movedAt: F.deleteField() }));
+  await expectAllowed('alice erases the name on the locked child', () => F.updateDoc(childDoc(alice), { name: 'Moved' }));
+  await expectAllowed('alice unlocks child A (move failed)', () => F.updateDoc(childDoc(alice), { movedAt: F.deleteField() }));
+  await expectAllowed('alice adds again after unlocking', () => F.addDoc(F.collection(alice, 'episodes'), ep('alice', childA.id)));
+  await F.updateDoc(childDoc(alice), { movedAt: F.serverTimestamp() });
+  await expectAllowed('alice deletes her code after locking', () => F.deleteDoc(F.doc(alice, 'inviteCodes', codeA)));
+
   // Legacy (userId-only) records can't be created through the rules, so only the
   // read/query side of the legacy path is tested here.
   await expectAllowed('legacy user queries own legacy records', () => F.getDocs(F.query(F.collection(legacy, 'gi_logs'), F.where('userId', '==', 'legacy'))));

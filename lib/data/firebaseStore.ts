@@ -1,12 +1,12 @@
 import { signInAnonymously, signOut as firebaseSignOut } from 'firebase/auth';
 import {
-    addDoc, arrayUnion, collection, deleteDoc, doc, DocumentData, DocumentReference, getDoc, getDocs,
+    addDoc, arrayUnion, collection, deleteDoc, deleteField, doc, DocumentData, DocumentReference, getDoc, getDocs, getDocsFromServer,
     onSnapshot, orderBy, query, QueryConstraint, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../../firebaseConfig';
 import { generateInviteCode } from './ids';
 import {
-    ChildProfile, CollectionName, DataStore, JoinRequest, RECORD_COLLECTIONS, RecordFieldsMap,
+    ChildProfile, CollectionName, CopiedRecordInfo, DataStore, JoinRequest, RECORD_COLLECTIONS, RecordFieldsMap, RecordIds,
     StoredRecord, StoreUser, SubscribeOptions, Unsubscribe,
 } from './types';
 
@@ -16,7 +16,7 @@ function clean<T extends object>(fields: T): Partial<T> {
 }
 
 function toChild(id: string, data: DocumentData): ChildProfile {
-    return { id, name: data.name, inviteCode: data.inviteCode, caregivers: data.caregivers ?? [] };
+    return { id, name: data.name, inviteCode: data.inviteCode, caregivers: data.caregivers ?? [], ...(data.movedAt ? { moved: true } : {}) };
 }
 
 function toRecord<C extends CollectionName>(id: string, data: DocumentData): StoredRecord<C> {
@@ -54,9 +54,8 @@ export class FirebaseStore implements DataStore {
     async findMyChild(): Promise<ChildProfile | null> {
         const q = query(collection(db, 'children'), where('caregivers', 'array-contains', this.uid()));
         const result = await getDocs(q);
-        if (result.empty) return null;
-        const d = result.docs[0];
-        return toChild(d.id, d.data());
+        const open = result.docs.map(d => toChild(d.id, d.data())).find(c => !c.moved);
+        return open ?? null;
     }
 
     async getChild(childId: string): Promise<ChildProfile | null> {
@@ -164,10 +163,12 @@ export class FirebaseStore implements DataStore {
     // --- Records ------------------------------------------------------------
 
     async addRecord<C extends CollectionName>(
-        coll: C, childId: string, fields: RecordFieldsMap[C], timestamp?: Date,
+        coll: C, childId: string, fields: RecordFieldsMap[C], timestamp?: Date, copied?: CopiedRecordInfo,
     ): Promise<void> {
-        await addDoc(collection(db, coll), {
+        const ref = copied ? doc(db, coll, copied.id) : doc(collection(db, coll));
+        await setDoc(ref, {
             ...clean(fields),
+            ...(copied?.originalAuthor ? { originalAuthor: copied.originalAuthor } : {}),
             childId,
             addedBy: this.uid(),
             timestamp: timestamp ? Timestamp.fromDate(timestamp) : serverTimestamp(),
@@ -198,8 +199,11 @@ export class FirebaseStore implements DataStore {
     }
 
     async listAllRecords<C extends CollectionName>(coll: C, childId: string): Promise<StoredRecord<C>[]> {
-        const snap = await getDocs(query(collection(db, coll), where('childId', '==', childId), orderBy('timestamp', 'asc')));
-        return snap.docs.map(d => toRecord<C>(d.id, d.data()));
+        // Not orderBy('timestamp'): Firestore silently leaves out records that
+        // have no timestamp, and a move must know about every record.
+        const snap = await getDocsFromServer(query(collection(db, coll), where('childId', '==', childId)));
+        return snap.docs.map(d => toRecord<C>(d.id, d.data()))
+            .sort((a, b) => (a.timestamp?.getTime() ?? 0) - (b.timestamp?.getTime() ?? 0));
     }
 
     async deleteAllRecords(childId: string): Promise<void> {
@@ -210,6 +214,48 @@ export class FirebaseStore implements DataStore {
             const snap = await getDocs(query(collection(db, coll), where('childId', '==', childId)));
             snap.forEach(d => refs.push(d.ref));
         }
+        await this.deleteRefs(refs);
+    }
+
+    async deleteRecords(childId: string, ids: RecordIds): Promise<void> {
+        const refs: DocumentReference[] = [];
+        for (const coll of RECORD_COLLECTIONS) {
+            const wanted = new Set(ids[coll]);
+            const snap = await getDocsFromServer(query(collection(db, coll), where('childId', '==', childId)));
+            snap.forEach(d => { if (wanted.has(d.id)) refs.push(d.ref); });
+        }
+        await this.deleteRefs(refs);
+    }
+
+    // --- Moving to a home server --------------------------------------------
+
+    /** Waits until a saved sign-in has been restored. */
+    async ready(): Promise<void> {
+        await auth.authStateReady();
+    }
+
+    /** Locks (or unlocks) a profile: while locked, the rules refuse new records and join requests. */
+    async setMoved(childId: string, moved: boolean): Promise<void> {
+        await updateDoc(doc(db, 'children', childId), { movedAt: moved ? serverTimestamp() : deleteField() });
+    }
+
+    /**
+     * Removes the moved records, pending join requests, invite code and the
+     * child's name. The nameless profile stays, so other caregivers' phones
+     * can tell them the family has moved.
+     */
+    async removeMovedChild(child: ChildProfile, ids: RecordIds): Promise<void> {
+        await this.deleteRecords(child.id, ids);
+        const requests = await getDocsFromServer(collection(db, 'children', child.id, 'joinRequests'));
+        await this.deleteRefs(requests.docs.map(d => d.ref));
+        if (child.inviteCode) {
+            const code = doc(db, 'inviteCodes', child.inviteCode);
+            if ((await getDoc(code)).exists()) await deleteDoc(code);
+        }
+        await updateDoc(doc(db, 'children', child.id), { name: 'Moved' });
+    }
+
+    private async deleteRefs(refs: DocumentReference[]): Promise<void> {
         for (let i = 0; i < refs.length; i += 450) {
             const batch = writeBatch(db);
             refs.slice(i, i + 450).forEach(ref => batch.delete(ref));

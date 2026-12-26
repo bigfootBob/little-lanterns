@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { generateInviteCode, generateRecordId } from './ids';
 import { offlineQueue, QueuedWrite } from './offlineQueue';
 import {
-    ChildProfile, CollectionName, DataStore, JoinRequest, RECORD_COLLECTIONS, RecordFieldsMap,
+    ChildProfile, CollectionName, CopiedRecordInfo, DataStore, JoinRequest, RECORD_COLLECTIONS, RecordFieldsMap, RecordIds,
     StoredRecord, StoreUser, SubscribeOptions, Unsubscribe,
 } from './types';
 
@@ -27,7 +27,7 @@ const CACHE_PREFIX = '@server_cache:';
 const POLL_MS = 15_000;
 
 /** Fields that are bookkeeping, not record data. */
-const META_FIELDS = new Set(['id', 'collectionId', 'collectionName', 'created', 'updated', 'child', 'added_by', 'timestamp', 'expand']);
+const META_FIELDS = new Set(['id', 'collectionId', 'collectionName', 'created', 'updated', 'child', 'added_by', 'added_by_name', 'original_author', 'timestamp', 'expand']);
 
 export function isNetworkError(e: unknown): boolean {
     return e instanceof ClientResponseError && e.status === 0 && !e.isAbort;
@@ -82,6 +82,8 @@ function toRecord<C extends CollectionName>(r: Record<string, any>, pending = fa
         id: r.id,
         childId: r.child,
         addedBy: r.added_by || null,
+        ...(r.added_by_name ? { addedByName: r.added_by_name } : {}),
+        ...(r.original_author ? { originalAuthor: r.original_author } : {}),
         timestamp: r.timestamp ? new Date(r.timestamp) : null,
         ...(pending ? { pending: true } : {}),
     } as StoredRecord<C>;
@@ -300,11 +302,12 @@ export class ServerStore implements DataStore {
     // --- Records ------------------------------------------------------------
 
     async addRecord<C extends CollectionName>(
-        coll: C, childId: string, fields: RecordFieldsMap[C], timestamp?: Date,
+        coll: C, childId: string, fields: RecordFieldsMap[C], timestamp?: Date, copied?: CopiedRecordInfo,
     ): Promise<void> {
         const body: Record<string, unknown> = {
             ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
-            id: generateRecordId(),
+            ...(copied?.originalAuthor ? { original_author: copied.originalAuthor } : {}),
+            id: copied?.id ?? generateRecordId(),
             child: childId,
             added_by: this.uid(),
             timestamp: (timestamp ?? new Date()).toISOString(),
@@ -313,6 +316,8 @@ export class ServerStore implements DataStore {
             await this.pb.collection(coll).create(body);
             localChanges.emit();
         } catch (e) {
+            // Copied before, in an attempt that was interrupted.
+            if (copied && isNotUnique(e)) return;
             if (!isNetworkError(e)) throw e;
             await offlineQueue.enqueue({ op: 'create', collection: coll, id: body.id as string, body });
         }
@@ -418,6 +423,31 @@ export class ServerStore implements DataStore {
         await this.flushQueue();
         const options: SubscribeOptions = { order: 'asc' };
         return this.withQueued(coll, childId, await this.fetchRecords(coll, childId, options), options);
+    }
+
+    async deleteRecords(childId: string, ids: RecordIds): Promise<void> {
+        for (const coll of RECORD_COLLECTIONS) {
+            const present = new Set((await this.fetchRecords(coll, childId, { order: 'asc' })).map(r => r.id));
+            const wanted = ids[coll].filter(id => present.has(id));
+            for (let i = 0; i < wanted.length; i += 5) {
+                await Promise.all(wanted.slice(i, i + 5).map(id => this.pb.collection(coll).delete(id)));
+            }
+        }
+        localChanges.emit();
+    }
+
+    /**
+     * How many entries this child has in the household page's own log types
+     * (feeding, sleep, ...). The cloud has no place for those.
+     */
+    async countHouseholdEntries(childId: string): Promise<number> {
+        try {
+            const page = await this.pb.collection('entries').getList(1, 1, { filter: this.pb.filter('child = {:childId}', { childId }) });
+            return page.totalItems;
+        } catch (e) {
+            if (isNotFound(e)) return 0; // a server from before log types existed
+            throw e;
+        }
     }
 
     async deleteAllRecords(childId: string): Promise<void> {

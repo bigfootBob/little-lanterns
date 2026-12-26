@@ -6,12 +6,11 @@ import ServerConnectForm from '../components/ServerConnectForm';
 import { useChild } from '../hooks/use-child';
 import { useStore } from '../hooks/use-store';
 import { describeBackend } from '../lib/data/backend';
-import { copyChildData } from '../lib/data/copyData';
+import { MoveError, moveChildData } from '../lib/data/copyData';
 import { FirebaseStore } from '../lib/data/firebaseStore';
 import { offlineQueue } from '../lib/data/offlineQueue';
 import { ServerStore } from '../lib/data/serverStore';
-import { BackendConfig, DataStore } from '../lib/data/types';
-import { retagSeizureVideos } from '../lib/videoStorage';
+import { BackendConfig, DataStore, RecordIds } from '../lib/data/types';
 import i18n from './i18n';
 
 type Step = 'view' | 'choose' | 'server' | 'confirm' | 'copying';
@@ -20,9 +19,10 @@ type Target = { config: BackendConfig; store: DataStore };
 /**
  * Preferences: where this family's data is kept, and moving it.
  *
- * Moving copies the child profile and every record to the new place, checks
- * the counts, and only then switches. The old copy is kept unless the
- * caregiver chooses to delete it afterwards.
+ * Moving copies every record to the new place, compares the contents, and
+ * only then switches (lib/data/copyData.ts). The cloud copy is then removed
+ * automatically; a copy on a home server is only removed if the caregiver
+ * chooses to.
  */
 export default function PreferencesScreen() {
     const insets = useSafeAreaInsets();
@@ -37,6 +37,7 @@ export default function PreferencesScreen() {
     const [message, setMessage] = useState('');
     const [pending, setPending] = useState(0);
     const [failed, setFailed] = useState(0);
+    const [householdEntries, setHouseholdEntries] = useState(0);
 
     const refreshQueueCounts = useCallback(async () => {
         if (store.kind !== 'server') { setPending(0); setFailed(0); return; }
@@ -59,6 +60,7 @@ export default function PreferencesScreen() {
         try {
             const cloud = new FirebaseStore();
             await cloud.ensureSignedIn();
+            setHouseholdEntries(store instanceof ServerStore && childId ? await store.countHouseholdEntries(childId) : 0);
             setTarget({ config: { kind: 'cloud' }, store: cloud });
             go('confirm');
         } catch (e) {
@@ -77,7 +79,7 @@ export default function PreferencesScreen() {
         go('confirm');
     };
 
-    const offerDeleteOld = (oldStore: DataStore, oldConfig: BackendConfig, oldChildId: string) => {
+    const offerDeleteOld = (oldStore: DataStore, oldConfig: BackendConfig, oldChildId: string, ids: RecordIds) => {
         Alert.alert(
             i18n.t('switchDeleteOldTitle'),
             i18n.t('switchDeleteOldMessage', { old: describeBackend(oldConfig) }),
@@ -88,7 +90,7 @@ export default function PreferencesScreen() {
                     style: 'destructive',
                     onPress: async () => {
                         try {
-                            await oldStore.deleteAllRecords(oldChildId);
+                            await oldStore.deleteRecords(oldChildId, ids);
                         } catch (e) {
                             console.error('Deleting the old copy failed:', e);
                             Alert.alert(i18n.t('errorTitle'), i18n.t('genericError'));
@@ -106,25 +108,30 @@ export default function PreferencesScreen() {
         const oldConfig = config;
         const oldChildId = childId;
         try {
-            const result = await copyChildData(
+            const result = await moveChildData(
                 oldStore,
                 target.store,
                 { id: childId, name: childName, inviteCode: inviteCode ?? '', caregivers: [] },
                 setProgress,
+                // Everything arrived and matches: switch over.
+                async newChild => {
+                    await setBackend(target.config, target.store);
+                    await setChild(newChild);
+                },
             );
-            // Copy checked out: switch everything over.
-            await setBackend(target.config, target.store);
-            await retagSeizureVideos(oldChildId, result.newChild.id);
-            await setChild(result.newChild);
             setTarget(null);
             go('view');
-            setMessage(i18n.t('switchDone', { count: result.copied, target: describeBackend(target.config) }));
-            offerDeleteOld(oldStore, oldConfig, oldChildId);
+            setMessage([
+                i18n.t('switchDone', { count: result.copied, target: describeBackend(target.config) }),
+                result.cloudRemoval === 'removed' ? i18n.t('switchCloudRemoved') : '',
+                result.cloudRemoval === 'pending' ? i18n.t('switchCloudPending') : '',
+                result.leftBehind > 0 ? i18n.t('switchLeftBehind', { count: result.leftBehind, old: describeBackend(oldConfig) }) : '',
+            ].filter(Boolean).join(' '));
+            if (result.cloudRemoval === 'not-applicable') offerDeleteOld(oldStore, oldConfig, oldChildId, result.sourceIds);
         } catch (e) {
             console.error('Copying data failed:', e);
             go('confirm');
-            const reason = e instanceof Error && /connection|Copy check/.test(e.message) ? ` ${e.message}` : '';
-            setError(i18n.t('switchFailed') + reason);
+            setError(i18n.t('switchFailed') + (e instanceof MoveError ? ` ${i18n.t(e.key)}` : ''));
         }
     };
 
@@ -239,6 +246,12 @@ export default function PreferencesScreen() {
                             <Text className="text-gray-200 font-quicksand mb-3">
                                 {i18n.t('switchCopyMessage', { name: childName ?? '', target: describeBackend(target.config) })}
                             </Text>
+                            {config.kind === 'cloud' && (
+                                <Text className="text-amber-500 font-quicksand mb-3">{i18n.t('switchRemovesCloud')}</Text>
+                            )}
+                            {householdEntries > 0 && (
+                                <Text className="text-amber-500 font-quicksand mb-3">{i18n.t('switchHouseholdStays', { count: householdEntries })}</Text>
+                            )}
                             {target.config.kind === 'cloud' && (
                                 <Text className="text-gray-400 text-sm font-quicksand mb-3">{i18n.t('switchCloudNote')}</Text>
                             )}
