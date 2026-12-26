@@ -140,6 +140,15 @@ Update blocks moving a record into another family's child and changing who added
 They're archived, never deleted. `entries` have the shared record fields plus `category`, `values` (JSON
 by field key) and `notes`. Same access rules as above; an entry's category must belong to its child.
 
+### `medicines`, doses and seizure types (household web page)
+
+`medicines` are the current meds: `child`, `created_by`, `name`, `dose` (text, e.g. `5.25 mL`), `times`
+(`am`, `mid`, `pm`), `archived`. Archived, never deleted. Ticking one off adds a `health_notes` record with
+a `dose_key`: `<medicine>:<YYYY-MM-DD>:<am|mid|pm>:<round>`, unique per child, so a dose can only be logged
+once. Taking it back adds `Medication Unchecked: ...` with the same key plus `:reset`, and the next dose uses
+the next round. The day runs from 4 AM to 4 AM. `children.seizure_types` is the family's list (JSON, null for
+the starting list); `episodes.seizure_type` stores the words themselves (max 60).
+
 Medication is **not** a category: the web page writes `health_notes` starting with `Medication Given: `,
 as the app does, so a dose logged in one place is visible in the other.
 

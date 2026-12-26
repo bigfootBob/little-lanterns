@@ -1,7 +1,22 @@
 # Little Lanterns: to-do
 
-Updated 2026-12-23. Items from the December security work (`security-fixes`) and the home-server option (`storage-options`).
+Updated 2026-12-26. Items from the December security work (`security-fixes`) and the home-server option (`storage-options`).
 Order within each section is the suggested order. Tick the box when done.
+
+## Next up (in this order)
+
+| Done | Item | Where | Details |
+|---|---|---|---|
+| ☑ | Open the web page on a phone and add a photo | Phone | |
+| ☑ | Save the home server's admin password | Password manager | |
+| ☐ | Check the first nightly backup | Server: `~/lanterns-backup.log` | The morning of 2026-12-27: look for a line with `ok` from about 3:45 AM. |
+| ☐ | Sign up the rest of the family | Web page, each person's device | They enter the invite code from the **Family** tab, then someone already in approves them there. |
+| ☐ | Set the current meds and check the seizure types | Web page | Medication > Set current meds. Family > Edit seizure types. Check each dose against the pharmacy label. |
+| ☐ | Make a new app build and test it with a made-up child | Phone | Include a move from the cloud to the home server. See also "Make a new development build" below. |
+| ☐ | Merge pull request #4 | GitHub | Only after the phone test. https://github.com/bigfootBob/little-lanterns/pull/4 |
+| ☐ | Move the real data to the home server | App: Preferences | Last. Other caregivers then rejoin in the app with the new invite code. |
+| ☐ | Find the old iPad's model and iOS version | iPad: Settings > General > About | Decides whether it can run the web page. |
+| ☐ | Sign this computer out of Firebase (optional) | Server | `npx firebase-tools@16.0.1 logout` |
 
 ## Before the next app release
 
@@ -12,8 +27,8 @@ Order within each section is the suggested order. Tick the box when done.
 | ☐ | Test on a phone | Device | Record and share a video; create a profile; join with an invite code (Google account) and approve it; delete all data; CSV export; logout then check videos don't show for another profile. |
 | ☐ | Check no old records are missing a `childId` | Firebase console | Records from before child profiles only have `userId`. The migration path couldn't be tested in the emulator. |
 | ☑ | Deploy the Firestore rules | `firebase deploy --only firestore:rules` | Must happen **before** the app release. Old app versions lose invite-code joins until they update. |
-| ☐ | Redeploy the Cloud Functions | `backend/functions` | Picks up the patched dependencies (4 critical issues fixed). |
-| ☐ | Merge `security-fixes` into `main` | GitHub PR | https://github.com/bigfootBob/little-lanterns/pull/new/security-fixes |
+| ☑ | Redeploy the Cloud Functions | `backend/functions` | Not needed: Cloud Functions are off in the Firebase project and nothing is deployed. Update the packages before ever turning them on. |
+| ☑ | Merge `security-fixes` into `main` | GitHub PR | Merged as #2. |
 
 ## Firebase / Google Cloud console
 
@@ -43,6 +58,7 @@ Order within each section is the suggested order. Tick the box when done.
 | ☑ | Add the HTTPS address for phones | Nginx Proxy Manager | Steps in the `lanterns-home` README. |
 | ☑ | Schedule the off-drive backup | Server: cron | `lanterns-home/scripts/backup.sh`. Must be running **before** real data is moved. |
 | ☑ | Deploy the updated Firestore rules | `firebase deploy --only firestore:rules` | Moving off the cloud fails (safely) until this is done. |
+| ☐ | Bring current meds and seizure types to the app | App | On the web page only for now. Until then, a dose ticked in the app doesn't lock the web page's button (it does show in its 24-hour list). Moving from the server back to the cloud would drop the seizure type. |
 | ☐ | Show the household log types in the app | App | Feeding, diaper, sleep, growth and custom types are only on the web page for now. |
 | ☐ | Test the app against the server | Phone + server | Setup with "My own server"; create/join/approve; add entries at home and away (Tailscale off) and check they send later; switch cloud → server and back; logout with unsent entries. |
 | ☐ | Translate the new setup / Preferences strings | `app/i18n.ts` | ~50 new English keys (storage*, server*, pref*, switch*); add de, it, es, da, uk. |
