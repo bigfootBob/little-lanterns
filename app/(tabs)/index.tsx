@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, FlatList, ImageBackground, Keyboard, Modal, Image as RNImage, ScrollView, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
 import { Svg, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import SeizureRecorder from '../../components/SeizureRecorder';
 import StatusModal from '../../components/StatusModal';
 import { CALM_CATEGORIES, getCalmLabel } from '../../constants/calmCategories';
 import { useChild } from '../../hooks/use-child';
@@ -37,6 +38,9 @@ export default function App() {
   const [loginModalVisible, setLoginModalVisible] = useState(false);
   const [isLinking, setIsLinking] = useState(false);
   const isLinkedToGoogle = auth.currentUser?.providerData.some(p => p.providerId === 'google.com') ?? false;
+
+  // Seizure video recorder pop-over state
+  const [recorderVisible, setRecorderVisible] = useState(false);
 
   // Offset picker state
   const [offsetModalVisible, setOffsetModalVisible] = useState(false);
@@ -118,7 +122,7 @@ export default function App() {
     } catch (error: any) {
       setLoginModalVisible(false);
       setStatusModalType('error');
-      setStatusModalMessage(error.message);
+      setStatusModalMessage(i18n.t('loginError') ?? 'Sign-in failed. Please try again.');
       setStatusModalVisible(true);
     } finally {
       setIsLinking(false);
@@ -283,14 +287,26 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
               ) : active ? (
-                <TouchableOpacity
-                  className="bg-red-500 p-8 rounded-full w-[80%] items-center shadow-lg border-2 border-lantern-light"
-                  onPress={handleStop}
-                  accessibilityRole="button"
-                  accessibilityLabel={i18n.t('stopTracking')}
-                >
-                  <Text className="text-white text-xl font-bold">{i18n.t('stopTracking')}</Text>
-                </TouchableOpacity>
+                <View className="items-center w-full">
+                  <TouchableOpacity
+                    className="bg-red-500 p-8 rounded-full w-[80%] items-center shadow-lg border-2 border-lantern-light"
+                    onPress={handleStop}
+                    accessibilityRole="button"
+                    accessibilityLabel={i18n.t('stopTracking')}
+                  >
+                    <Text className="text-white text-xl font-bold">{i18n.t('stopTracking')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    className="mt-4 flex-row items-center bg-[#1a3749]/90 px-6 py-3 rounded-full border border-lantern-light/60"
+                    onPress={() => setRecorderVisible(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Record video of this episode"
+                    accessibilityHint="Opens the camera. The video is saved to this device only."
+                  >
+                    <View className="w-3 h-3 rounded-full bg-red-500 mr-2" />
+                    <Text className="text-white font-bold font-quicksand">Record Video</Text>
+                  </TouchableOpacity>
+                </View>
               ) : (
                 <View className="w-full items-center">
                   {/* Triggers Input */}
@@ -501,6 +517,23 @@ export default function App() {
           type={statusModalType}
           message={statusModalMessage}
           onClose={() => setStatusModalVisible(false)}
+        />
+
+        {/* Seizure video recorder pop-over (local-only recording) */}
+        <SeizureRecorder
+          visible={recorderVisible}
+          stormSeconds={seconds}
+          onClose={() => setRecorderVisible(false)}
+          onSaved={() => {
+            setStatusModalType('success');
+            setStatusModalMessage('Video saved to this device. You can view and share it from the Review tab.');
+            setStatusModalVisible(true);
+          }}
+          onError={(message) => {
+            setStatusModalType('error');
+            setStatusModalMessage(message);
+            setStatusModalVisible(true);
+          }}
         />
       </View>
     </ImageBackground>

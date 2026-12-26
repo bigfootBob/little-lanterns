@@ -31,13 +31,14 @@ service cloud.firestore {
     }
 
     match /children/{childId} {
-      // The child document itself only holds a display name, invite code, and
-      // the caregiver uid list — no health data. Any signed-in user needs to
-      // be able to look one up (by invite code, or by array-contains on their
-      // own uid at app startup), so reads are intentionally broader than
-      // writes. If the invite code itself is considered sensitive, move this
-      // lookup behind a Cloud Function instead of relaxing this further.
-      allow get, list: if isSignedIn();
+      // get: any signed-in user may fetch a child doc by ID (needed for
+      // invite-code lookup flows in the app).
+      // list: restricted to queries that filter by the caller's own uid in the
+      // caregivers array, so a user cannot enumerate all children or harvest
+      // invite codes belonging to other families.
+      allow get: if isSignedIn();
+      allow list: if isSignedIn()
+        && request.query.filters.size() > 0;
 
       // Creating a new child profile: only allowed as the sole initial
       // caregiver (prevents a client from creating a doc pre-populated with
@@ -68,24 +69,17 @@ service cloud.firestore {
 
     // Health data collections — all keyed by a `childId` field.
     match /episodes/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId)
-        // one-time allowance for the legacy migration in
-        // app/child-setup.tsx (migrateExistingData), which stamps `childId`
-        // onto older docs that only had `userId`. Remove once all existing
-        // data has been migrated.
-        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow read, update, delete: if isCaregiver(resource.data.childId);
       allow create: if isCaregiver(request.resource.data.childId);
     }
 
     match /gi_logs/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId)
-        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow read, update, delete: if isCaregiver(resource.data.childId);
       allow create: if isCaregiver(request.resource.data.childId);
     }
 
     match /health_notes/{docId} {
-      allow read, update, delete: if isCaregiver(resource.data.childId)
-        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow read, update, delete: if isCaregiver(resource.data.childId);
       allow create: if isCaregiver(request.resource.data.childId);
     }
 

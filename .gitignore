@@ -57,5 +57,8 @@ eas.json
 .idea/
 .vscode/
 
+# Claude Code
+.claude/settings.local.json
+
 # Broad environment file ignore (just to be safe)
 .env*
