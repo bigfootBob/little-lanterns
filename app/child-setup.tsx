@@ -1,35 +1,32 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { GoogleSignin, GoogleSigninButton } from '@react-native-google-signin/google-signin';
 import { useRouter } from 'expo-router';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
-import { useState } from 'react';
-import { ImageBackground, Keyboard, KeyboardAvoidingView, Platform, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ImageBackground, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GoogleSignin, GoogleSigninButton } from '@react-native-google-signin/google-signin';
-import * as Crypto from 'expo-crypto';
+import ServerConnectForm from '../components/ServerConnectForm';
+import { auth } from '../firebaseConfig';
 import { useChild } from '../hooks/use-child';
-import { auth, db } from '../firebaseConfig';
-import { ensureInviteCodeRegistered, isInviteCodeAvailable, lookupInviteCode } from '../lib/inviteCodes';
+import { useStore } from '../hooks/use-store';
+import { describeBackend } from '../lib/data/backend';
+import { FirebaseStore } from '../lib/data/firebaseStore';
+import { ServerStore } from '../lib/data/serverStore';
+import i18n from './i18n';
 
 type Tab = 'create' | 'join';
 
-// 8 characters from a 32-character alphabet (excludes ambiguous chars like 0/O, 1/I)
-// gives ~1.1 trillion combinations, making brute-force guessing infeasible.
-// Uses a cryptographically secure random source; 32 divides 256 evenly, so
-// `byte % 32` has no modulo bias.
-const generateInviteCode = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const bytes = Crypto.getRandomBytes(8);
-    let code = 'LL-';
-    for (let i = 0; i < 8; i++) code += chars[bytes[i] % chars.length];
-    return code;
-};
+type Step = 'storage' | 'server' | 'profile';
 
 export default function ChildSetupScreen() {
     const insets = useSafeAreaInsets();
     const router = useRouter();
     const { setChild } = useChild();
+    const { store, config, setBackend } = useStore();
 
+    // Cloud users and people signed in to their server go straight to the
+    // profile step; a server user who was signed out signs in again.
+    const [step, setStep] = useState<Step>(() =>
+        config.kind === 'server' ? (store.currentUser() ? 'profile' : 'server') : 'storage');
     const [tab, setTab] = useState<Tab>('create');
     const [childName, setChildName] = useState('');
     const [inviteCode, setInviteCode] = useState('');
@@ -39,9 +36,35 @@ export default function ChildSetupScreen() {
     const [pendingChildId, setPendingChildId] = useState<string | null>(null);
     const [checkingApproval, setCheckingApproval] = useState(false);
 
-    const isLinkedToGoogle = auth.currentUser?.providerData.some(
-        (p) => p.providerId === 'google.com'
-    ) ?? false;
+    const user = store.currentUser();
+    const isLinkedToGoogle = store.kind === 'cloud'
+        && (auth.currentUser?.providerData.some(p => p.providerId === 'google.com') ?? false);
+
+    useEffect(() => { setError(''); }, [step]);
+
+    const openProfile = async (child: Parameters<typeof setChild>[0]) => {
+        await setChild(child);
+        router.replace('/(tabs)');
+    };
+
+    const chooseCloud = async () => {
+        const cloud = new FirebaseStore();
+        await cloud.ensureSignedIn();
+        await setBackend({ kind: 'cloud' }, cloud);
+        setStep('profile');
+    };
+
+    const handleServerConnected = async (server: ServerStore) => {
+        await setBackend({ kind: 'server', url: server.url }, server);
+        try {
+            // Returning to a server account that already has a profile.
+            const existing = await server.findMyChild();
+            if (existing) { await openProfile(existing); return; }
+        } catch (e) {
+            console.error('Profile lookup failed:', e);
+        }
+        setStep('profile');
+    };
 
     const handleGoogleSignIn = async () => {
         setGoogleLoading(true);
@@ -50,27 +73,16 @@ export default function ChildSetupScreen() {
             await GoogleSignin.hasPlayServices();
             const userInfo = await GoogleSignin.signIn();
             if (!userInfo.data?.idToken) throw new Error('No ID token returned.');
+            await signInWithCredential(auth, GoogleAuthProvider.credential(userInfo.data.idToken));
 
-            const credential = GoogleAuthProvider.credential(userInfo.data.idToken);
-            await signInWithCredential(auth, credential);
-
-            // Check if this Google account already has a child profile
-            const uid = auth.currentUser!.uid;
-            const q = query(collection(db, 'children'), where('caregivers', 'array-contains', uid));
-            const result = await getDocs(q);
-
-            if (!result.empty) {
-                // Returning user — restore their profile and go straight to the app
-                const d = result.docs[0];
-                await AsyncStorage.setItem('@child_id', d.id);
-                await setChild(d.id, d.data().name, d.data().inviteCode);
-                router.replace('/(tabs)');
-            }
-            // Otherwise stay on this screen so they can create/join a profile
+            // Returning user: restore their profile and go straight to the app.
+            const existing = await store.findMyChild();
+            if (existing) await openProfile(existing);
+            // Otherwise stay on this screen so they can create/join a profile.
         } catch (e: any) {
             if (e.code !== 'SIGN_IN_CANCELLED') {
                 console.error('Google sign-in failed:', e);
-                setError('Sign-in failed. Please try again.');
+                setError(i18n.t('loginError'));
             }
         } finally {
             setGoogleLoading(false);
@@ -80,34 +92,15 @@ export default function ChildSetupScreen() {
     const handleCreate = async () => {
         const name = childName.trim();
         if (!name) { setError('Please enter a first name.'); return; }
-        if (!auth.currentUser) { setError('Not signed in. Please restart the app.'); return; }
+        if (!user) { setError('Not signed in. Please restart the app.'); return; }
 
         setLoading(true);
         setError('');
         try {
-            const uid = auth.currentUser.uid;
-            // Pick a code nobody else has registered (collisions are very
-            // unlikely, but the inviteCodes rules won't let us overwrite one).
-            let code = generateInviteCode();
-            for (let i = 0; i < 5 && !(await isInviteCodeAvailable(code)); i++) {
-                code = generateInviteCode();
-            }
-
-            const docRef = await addDoc(collection(db, 'children'), {
-                name,
-                inviteCode: code,
-                caregivers: [uid],
-                createdBy: uid,
-                createdAt: serverTimestamp(),
-            });
-
-            await ensureInviteCodeRegistered(docRef.id, code);
-            await migrateExistingData(uid, docRef.id);
-            await setChild(docRef.id, name, code);
-            router.replace('/(tabs)');
-        } catch (e: any) {
+            await openProfile(await store.createChild(name));
+        } catch (e) {
             console.error(e);
-            setError('Something went wrong. Please check your connection and try again.');
+            setError(i18n.t('genericError'));
         } finally {
             setLoading(false);
         }
@@ -116,10 +109,10 @@ export default function ChildSetupScreen() {
     const handleJoin = async () => {
         const code = inviteCode.trim().toUpperCase();
         if (!code) { setError('Please enter an invite code.'); return; }
-        if (!auth.currentUser) { setError('Not signed in. Please restart the app.'); return; }
-        // The approving caregiver sees the requester's verified email, so a
-        // join request needs a Google sign-in (Firestore rules enforce this).
-        if (!auth.currentUser.email || !auth.currentUser.emailVerified) {
+        if (!user) { setError('Not signed in. Please restart the app.'); return; }
+        // The approving caregiver sees the requester's email; in the cloud
+        // that has to be a verified Google email (the rules enforce it).
+        if (!store.canRequestToJoin()) {
             setError('Please sign in with Google above first, so the caregiver can see who is asking to join.');
             return;
         }
@@ -127,69 +120,79 @@ export default function ChildSetupScreen() {
         setLoading(true);
         setError('');
         try {
-            const uid = auth.currentUser.uid;
-            // Codes are looked up by exact value in /inviteCodes; the children
-            // collection can no longer be searched by invite code.
-            const childId = await lookupInviteCode(code);
-            const childDoc = childId ? await getDoc(doc(db, 'children', childId)) : null;
-            const data = childDoc?.exists() ? childDoc.data() : null;
-
-            if (!childDoc || !data) {
+            const childId = await store.lookupInviteCode(code);
+            if (!childId) {
                 setError('Invite code not found. Check with the primary caregiver.');
-                setLoading(false);
                 return;
             }
-
-            if ((data.caregivers as string[]).includes(uid)) {
-                // Already an approved caregiver for this child — go straight in.
-                await AsyncStorage.setItem('@child_id', childDoc.id);
-                await setChild(childDoc.id, data.name, data.inviteCode);
-                router.replace('/(tabs)');
+            // Already an approved caregiver for this child? Go straight in.
+            // (getChild only succeeds for profiles this account can see.)
+            const visible = await store.getChild(childId).catch(() => null);
+            if (visible && visible.caregivers.includes(user.id)) {
+                await openProfile(visible);
                 return;
             }
-
-            // Knowing the code is no longer enough to gain access on its own.
-            // Record a join request that an existing caregiver must approve
-            // before this account is added to the caregivers list.
-            await setDoc(doc(db, 'children', childDoc.id, 'joinRequests', uid), {
-                uid,
-                requesterEmail: auth.currentUser.email,
-                requestedAt: serverTimestamp(),
-            });
-
-            setPendingChildId(childDoc.id);
-        } catch (e: any) {
+            // Knowing the code never grants access by itself: an existing
+            // caregiver must approve the request.
+            await store.requestToJoin(childId);
+            setPendingChildId(childId);
+        } catch (e) {
             console.error(e);
-            setError('Something went wrong. Please check your connection and try again.');
+            setError(i18n.t('genericError'));
         } finally {
             setLoading(false);
         }
     };
 
     const handleCheckApproval = async () => {
-        if (!pendingChildId || !auth.currentUser) return;
+        if (!pendingChildId || !user) return;
         setCheckingApproval(true);
         setError('');
         try {
-            const uid = auth.currentUser.uid;
-            const snap = await getDoc(doc(db, 'children', pendingChildId));
-            const data = snap.data();
-
-            if (data && (data.caregivers as string[]).includes(uid)) {
-                await AsyncStorage.setItem('@child_id', pendingChildId);
-                await setChild(pendingChildId, data.name, data.inviteCode);
-                router.replace('/(tabs)');
+            const child = await store.getChild(pendingChildId);
+            if (child && child.caregivers.includes(user.id)) {
+                await openProfile(child);
                 return;
             }
-
             setError('Still waiting for a caregiver to approve your request.');
-        } catch (e: any) {
+        } catch (e) {
             console.error(e);
-            setError('Something went wrong. Please check your connection and try again.');
+            setError(i18n.t('genericError'));
         } finally {
             setCheckingApproval(false);
         }
     };
+
+    const storageOption = (kind: 'cloud' | 'server') => (
+        <TouchableOpacity
+            key={kind}
+            className="bg-[#1a1a1a] border border-gray-600 rounded-2xl p-5 mb-4"
+            onPress={kind === 'cloud' ? chooseCloud : () => setStep('server')}
+            accessibilityRole="button"
+            accessibilityLabel={i18n.t(kind === 'cloud' ? 'storageCloud' : 'storageServer')}
+            accessibilityHint={i18n.t(kind === 'cloud' ? 'storageCloudDesc' : 'storageServerDesc')}
+        >
+            <Text className="text-white text-lg font-bold font-quicksand mb-1">
+                {i18n.t(kind === 'cloud' ? 'storageCloud' : 'storageServer')}
+            </Text>
+            <Text className="text-gray-300 text-sm font-quicksand">
+                {i18n.t(kind === 'cloud' ? 'storageCloudDesc' : 'storageServerDesc')}
+            </Text>
+        </TouchableOpacity>
+    );
+
+    const backToStorage = (
+        <TouchableOpacity
+            className="mt-6 self-center"
+            onPress={() => { setPendingChildId(null); setStep('storage'); }}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+        >
+            <Text className="text-gray-300 text-sm font-quicksand underline">
+                {i18n.t('prefStorageHeading')}: {describeBackend(config)} · {i18n.t('storageChange')}
+            </Text>
+        </TouchableOpacity>
+    );
 
     return (
         <ImageBackground
@@ -202,17 +205,51 @@ export default function ChildSetupScreen() {
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
                 <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-                    <View
-                        className="flex-1 bg-black/65 justify-center px-6"
-                        style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
+                    <ScrollView
+                        className="flex-1 bg-black/65"
+                        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}
+                        keyboardShouldPersistTaps="handled"
                     >
+                    <View className="px-6">
                         <Text className="text-white text-3xl font-castoro text-center mb-2">Little Lanterns</Text>
                         <Text className="text-white/70 text-sm font-castoro-italic text-center mb-8">
                             Let&apos;s get set up for your family
                         </Text>
 
-                        {/* Google Sign-In */}
-                        {!isLinkedToGoogle ? (
+                        {step === 'storage' && (
+                            <View>
+                                <Text className="text-white text-xl font-quicksand text-center mb-6">{i18n.t('storageTitle')}</Text>
+                                {storageOption('cloud')}
+                                {storageOption('server')}
+                            </View>
+                        )}
+
+                        {step === 'server' && (
+                            <View>
+                                <Text className="text-white text-xl font-quicksand text-center mb-6">{i18n.t('storageServer')}</Text>
+                                <ServerConnectForm
+                                    initialUrl={config.kind === 'server' ? config.url : undefined}
+                                    onConnected={handleServerConnected}
+                                />
+                                <TouchableOpacity
+                                    className="mt-6 self-center"
+                                    onPress={() => setStep('storage')}
+                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                    accessibilityRole="button"
+                                >
+                                    <Text className="text-gray-300 text-sm font-quicksand underline">{i18n.t('cancel')}</Text>
+                                </TouchableOpacity>
+                            </View>
+                        )}
+
+                        {step === 'profile' && (<>
+                        {store.kind === 'server' ? (
+                            <View className="bg-green-900/30 border border-green-700 rounded-xl p-3 mb-6 items-center">
+                                <Text className="text-green-400 text-sm font-quicksand text-center">
+                                    {i18n.t('serverSignedInAs', { server: describeBackend(config), email: user?.email ?? '' })}
+                                </Text>
+                            </View>
+                        ) : !isLinkedToGoogle ? (
                             <View className="items-center mb-8">
                                 <GoogleSigninButton
                                     size={GoogleSigninButton.Size.Wide}
@@ -320,7 +357,9 @@ export default function ChildSetupScreen() {
                             <View>
                                 <Text className="text-white font-quicksand mb-2">Enter the invite code</Text>
                                 <Text className="text-gray-400 text-xs font-quicksand mb-4">
-                                    Ask the primary caregiver to share their invite code from the app&apos;s settings. Joining requires their approval.
+                                    {store.kind === 'server'
+                                        ? i18n.t('serverJoinNote')
+                                        : 'Ask the primary caregiver to share their invite code from the app\'s settings. Joining requires their approval.'}
                                 </Text>
                                 <TextInput
                                     className="bg-[#2a2a2a] text-white p-4 rounded-xl mb-6 font-quicksand text-lg border border-gray-600 text-center tracking-widest"
@@ -356,26 +395,13 @@ export default function ChildSetupScreen() {
                                 {error}
                             </Text>
                         ) : null}
+
+                        {backToStorage}
+                        </>)}
                     </View>
+                    </ScrollView>
                 </TouchableWithoutFeedback>
             </KeyboardAvoidingView>
         </ImageBackground>
     );
-}
-
-async function migrateExistingData(uid: string, childId: string) {
-    const collections = ['episodes', 'gi_logs', 'health_notes'];
-    for (const coll of collections) {
-        try {
-            const q = query(collection(db, coll), where('userId', '==', uid));
-            const snap = await getDocs(q);
-            // Only stamp legacy docs that have no childId yet; never move
-            // records that already belong to a child profile.
-            await Promise.all(snap.docs
-                .filter(d => !d.data().childId)
-                .map(d => updateDoc(d.ref, { childId, addedBy: uid })));
-        } catch (e) {
-            console.error(`Migration failed for ${coll}:`, e);
-        }
-    }
 }

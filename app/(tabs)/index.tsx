@@ -1,7 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, linkWithCredential } from 'firebase/auth';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, FlatList, ImageBackground, Keyboard, Modal, Image as RNImage, ScrollView, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
 import { Svg, Path } from 'react-native-svg';
@@ -10,7 +9,8 @@ import SeizureRecorder from '../../components/SeizureRecorder';
 import StatusModal from '../../components/StatusModal';
 import { CALM_CATEGORIES, getCalmLabel } from '../../constants/calmCategories';
 import { useChild } from '../../hooks/use-child';
-import { auth, db } from '../../firebaseConfig';
+import { useStore } from '../../hooks/use-store';
+import { auth } from '../../firebaseConfig';
 import i18n from '../i18n';
 
 const deviceHeight = Dimensions.get('window').height;
@@ -18,6 +18,7 @@ const deviceHeight = Dimensions.get('window').height;
 export default function App() {
   const insets = useSafeAreaInsets();
   const { childId, childName } = useChild();
+  const { store } = useStore();
   const [active, setActive] = useState(false);
   const glowAnim = useRef(new Animated.Value(0)).current;
   const waveAnim = useRef(new Animated.Value(0)).current;
@@ -149,14 +150,12 @@ export default function App() {
     setCalmedBy('seizure_stopped');
 
     try {
-      await addDoc(collection(db, "episodes"), {
-        childId,
-        addedBy: auth.currentUser?.uid,
+      if (!childId) throw new Error('No child profile open');
+      await store.addRecord('episodes', childId, {
         duration_seconds: capturedSeconds,
         notes: capturedNotes,
         calmed_by: capturedCalmedBy,
         variant: "LoF",
-        timestamp: serverTimestamp(),
       });
       // Success Modal
       setStatusModalType('success');
@@ -205,11 +204,15 @@ export default function App() {
                   Tracking for <Text className="text-lantern-light font-bold">{childName}</Text>
                 </Text>
               ) : null}
-              <TouchableOpacity className="mt-2" onPress={() => setLoginModalVisible(true)}>
-                <Text className={`text-xs font-quicksand ${isLinkedToGoogle ? 'text-green-400' : 'text-white/40 underline'}`}>
-                  {isLinkedToGoogle ? 'Backed up to Google' : 'Login / Backup'}
-                </Text>
-              </TouchableOpacity>
+              {store.kind === 'server' ? (
+                <Text className="mt-2 text-xs font-quicksand text-green-400">{i18n.t('savedToServer')}</Text>
+              ) : (
+                <TouchableOpacity className="mt-2" onPress={() => setLoginModalVisible(true)}>
+                  <Text className={`text-xs font-quicksand ${isLinkedToGoogle ? 'text-green-400' : 'text-white/40 underline'}`}>
+                    {isLinkedToGoogle ? 'Backed up to Google' : 'Login / Backup'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Main Content Section — centered in remaining space */}

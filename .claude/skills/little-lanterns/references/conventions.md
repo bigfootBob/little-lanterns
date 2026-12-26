@@ -32,9 +32,13 @@
 
 ## Data and privacy
 
-- All Firestore writes include `childId` and `addedBy: auth.currentUser.uid` (the rules require both).
-- Use `serverTimestamp()` for `timestamp` unless the user deliberately picks a time.
+- Screens read and write through `useStore().store` only (see architecture.md). The stores add
+  `childId`/`addedBy` (Firestore) or `child`/`added_by` (PocketBase) and the timestamp; both rule
+  sets require them.
 - Firestore batches: at most 500 writes. Chunk deletes and imports (450 per batch is used).
+- Home-server writes may be queued offline and appear with `pending: true`. Show them, and never
+  assume a write reached the server until the queue is empty.
+- Server addresses must be HTTPS (`isAllowedServerUrl`); never add an http exception for release builds.
 - Device-local files:
   - Exports and other temporary files go in `FileSystem.cacheDirectory` and are deleted after use.
   - Seizure videos stay on the device (`lib/videoStorage.ts`), are tied to a `childId`, and are only

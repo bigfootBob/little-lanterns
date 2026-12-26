@@ -1,0 +1,177 @@
+# Little Lanterns home server (PocketBase): spec
+
+This is what the app (`lib/data/serverStore.ts`) expects from a family's own server. Build the
+server to match it exactly. The access rules mirror `firestore.rules`: **only a child's caregivers
+can read or write that child's data.**
+
+Written for: whoever sets up the server (the Claude session on the home server, or another SCN2A
+family later).
+
+## Requirements
+
+| Item | Requirement |
+|---|---|
+| Server | PocketBase **v0.23 or newer** (uses `@request.body`, `:isset`, `:length`, editable `id` field). Pin the version in the Docker image |
+| Address | **HTTPS only.** The app refuses plain `http://` in release builds, and iPhones block it anyway. Use `tailscale serve --bg --https=443 http://localhost:8090` for a `https://<host>.<tailnet>.ts.net` address, or a local name with a real certificate |
+| Reachability | Home network + Tailscale only. **Never through Cloudflare or any public tunnel.** Allow the port in the Tailscale ACL for the family members who log care |
+| Admin UI (`/_/`) | Superuser with a long unique password (+ MFA if your version has it). Only reachable over Tailscale |
+| Rate limiting | Turn on PocketBase's built-in rate limits (Settings → Rate limits), especially for auth and `invite_codes` |
+| Backups | Back up the `pb_data` folder (it holds everything) on a schedule, and test a restore |
+| Health check | `GET /api/health` returns 200. The app calls it before signing in; use it for Uptime Kuma too |
+| SMTP | Optional. Without it accounts stay unverified, and the app warns caregivers when a join request comes from an unverified email. With it, enable verification emails and password reset |
+
+## Collections
+
+Field names are snake_case. Every base collection keeps PocketBase's default `id`, `created` and
+`updated` fields unless noted. The app sends its own 15-character `[a-z0-9]` ids for records, so
+entries saved offline keep their id. The default id settings already allow this.
+
+### `users` (auth collection, built in)
+
+| Setting | Value |
+|---|---|
+| Auth | Email + password on; password min length 8 |
+| List / View rule | `id = @request.auth.id` (people can only see their own account) |
+| Create rule | `""` (anyone who can reach the server can sign up), or `null` if the owner creates accounts in the admin UI. Both work with the app |
+| Update / Delete rule | `id = @request.auth.id` |
+
+### `children`
+
+| Field | Type | Options |
+|---|---|---|
+| `name` | text | required, max 100 |
+| `invite_code` | text | required, pattern `^LL-[A-Z2-9]{8}$`, **unique index** |
+| `caregivers` | relation → users | multiple, required, min 1, max 20 |
+| `created_by` | relation → users | single, required |
+| `created` | autodate | on create |
+
+| Rule | Expression |
+|---|---|
+| List / View | `caregivers.id ?= @request.auth.id` |
+| Create | `@request.auth.id != "" && @request.body.created_by = @request.auth.id && @request.body.caregivers:length = 1 && @request.body.caregivers ?= @request.auth.id` |
+| Update | `caregivers.id ?= @request.auth.id && @request.body.created_by:isset = false && @request.body.invite_code:isset = false` |
+| Delete | `null` (nobody) |
+
+The app approves a join request with `{ "caregivers+": "<userId>" }`.
+
+### `invite_codes` (maps a code to a child; looked up by exact code, never listed)
+
+The record **id is the invite code itself**, so a code can be fetched with `getOne("LL-…")` but
+the collection can't be searched or listed.
+
+| Field | Type | Options |
+|---|---|---|
+| `id` | (system) | edit the id field: pattern `^LL-[A-Z2-9]{8}$`, min 11, max 11 |
+| `child` | relation → children | single, required |
+| `created_by` | relation → users | single, required |
+
+| Rule | Expression |
+|---|---|
+| List | `null` (nobody) |
+| View | `@request.auth.id != ""` |
+| Create | `@request.body.created_by = @request.auth.id && @request.body.child.caregivers.id ?= @request.auth.id && @request.body.id = @request.body.child.invite_code` |
+| Update / Delete | `null` |
+
+If your PocketBase version can't use `@request.body.id` in a rule, keep the rest of the rule and
+add a `pb_hooks` `onRecordCreateRequest("invite_codes")` hook that rejects the request unless
+`e.record.id === child.invite_code`.
+
+### `join_requests`
+
+| Field | Type | Options |
+|---|---|---|
+| `child` | relation → children | single, required |
+| `user` | relation → users | single, required |
+| `email` | email | required |
+| `verified` | bool | |
+| (index) | | **unique** on (`child`, `user`) |
+
+| Rule | Expression |
+|---|---|
+| List / View | `user = @request.auth.id \|\| child.caregivers.id ?= @request.auth.id` |
+| Create | `@request.auth.id != "" && @request.body.user = @request.auth.id && @request.body.email = @request.auth.email && @request.body.verified = @request.auth.verified` |
+| Update | `null` |
+| Delete | `user = @request.auth.id \|\| child.caregivers.id ?= @request.auth.id` |
+
+The email shown to the approving caregiver must be the requester's own account email, so nobody
+can pose as a relative. `verified` must match the account, so the app can warn when it's false.
+
+### Record collections: `episodes`, `gi_logs`, `health_notes`
+
+Shared fields:
+
+| Field | Type | Options |
+|---|---|---|
+| `child` | relation → children | single, required |
+| `added_by` | relation → users | single, required |
+| `timestamp` | date | required |
+| (index) | | on (`child`, `timestamp`) |
+
+Extra fields:
+
+| Collection | Field | Type | Options |
+|---|---|---|---|
+| `episodes` | `duration_seconds` | number | integer, min 0 (**not** "required": PocketBase treats 0 as empty) |
+| `episodes` | `notes` | text | max 5000 |
+| `episodes` | `calmed_by` | text | max 5000 |
+| `episodes` | `variant` | text | max 20 |
+| `gi_logs` | `type` | number | required, integer, min 1, max 7 |
+| `gi_logs` | `notes` | text | max 5000 |
+| `health_notes` | `note` | text | required, max 5000 |
+
+Rules (same for all three):
+
+| Rule | Expression |
+|---|---|
+| List / View / Delete | `child.caregivers.id ?= @request.auth.id` |
+| Create | `@request.body.added_by = @request.auth.id && @request.body.child.caregivers.id ?= @request.auth.id` |
+| Update | `child.caregivers.id ?= @request.auth.id && @request.body.added_by:isset = false && (@request.body.child:isset = false \|\| @request.body.child.caregivers.id ?= @request.auth.id)` |
+
+Update blocks moving a record into another family's child and changing who added it.
+
+## Tests the server must pass
+
+These mirror `.claude/skills/little-lanterns/scripts/rules.test.cjs` (the Firestore version).
+Use three accounts: **alice** (caregiver of child A), **mallory** (an outsider with her own
+child M), and an unverified account. Script them with the `pocketbase` JS SDK against a test
+instance, not the live data.
+
+| # | Who | Action | Expect |
+|---|---|---|---|
+| 1 | alice | create child A with herself as only caregiver | allow |
+| 2 | alice | create a child with a badly formatted invite code | deny |
+| 3 | alice | create a child listing mallory as a caregiver too | deny |
+| 4 | alice | list children | only child A |
+| 5 | mallory | list children / view child A by id | none / deny |
+| 6 | alice | create `invite_codes` record for child A's code | allow |
+| 7 | mallory | create an invite code pointing at child A | deny |
+| 8 | alice | create an invite code that isn't child A's code | deny |
+| 9 | mallory | view invite code by exact code | allow |
+| 10 | mallory | list invite codes | deny |
+| 11 | mallory | join request with her own email | allow |
+| 12 | mallory | join request with someone else's email | deny |
+| 13 | mallory | join request claiming `verified: true` on an unverified account | deny |
+| 14 | mallory | add herself to child A's caregivers | deny |
+| 15 | alice | list child A's join requests | allow |
+| 16 | alice | approve: `caregivers+` mallory, then delete the request | allow |
+| 17 | alice | change `created_by` or `invite_code` on child A | deny |
+| 18 | alice | add an episode for child A with `added_by` = alice | allow |
+| 19 | alice | add an episode with `added_by` = someone else | deny |
+| 20 | alice | add an episode with 10,000-character notes | deny |
+| 21 | mallory (before approval) | add or read child A's episodes | deny |
+| 22 | mallory | move her own episode into child A (`child` = A) | deny |
+| 23 | alice | edit her episode's notes | allow |
+| 24 | alice | change `added_by` on an episode | deny |
+| 25 | alice | delete her episode | allow |
+| 26 | anyone | delete a child | deny |
+| 27 | alice | create a record with her own 15-char id | allow |
+
+## How the app uses the server
+
+| Behavior | Detail |
+|---|---|
+| Sign-in | `users.authWithPassword`; the session is kept on the phone and renewed at startup |
+| Updates from other caregivers | Polled every 15 s while a screen is open, plus on app foreground and after local writes (no realtime/SSE) |
+| Offline | Writes that can't reach the server are queued on the phone and sent later. Rejected writes are kept and shown in Preferences, never dropped silently |
+| Switching to or from the cloud | The app copies the child and all records, checks counts, then switches. Other caregivers re-join with the new invite code |
+| Videos | Seizure videos stay on the phone; nothing is uploaded to the server (yet) |

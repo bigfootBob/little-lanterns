@@ -109,3 +109,12 @@ export async function deleteSeizureVideo(fileName: string): Promise<void> {
     const index = await readIndex();
     await writeIndex(index.filter(v => v.fileName !== fileName));
 }
+
+/**
+ * Moves local recordings to another child profile id, e.g. after the
+ * family's data is copied to a different place to keep it.
+ */
+export async function retagSeizureVideos(fromChildId: string, toChildId: string): Promise<void> {
+    const index = await readIndex();
+    await writeIndex(index.map(v => (v.childId === fromChildId ? { ...v, childId: toChildId } : v)));
+}
