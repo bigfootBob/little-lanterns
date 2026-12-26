@@ -11,7 +11,7 @@ Order within each section is the suggested order. Tick the box when done.
 | ☐ | Make a new development build | EAS / `npx expo run:ios` | Needed for the new native modules `expo-camera` and `expo-crypto`. |
 | ☐ | Test on a phone | Device | Record and share a video; create a profile; join with an invite code (Google account) and approve it; delete all data; CSV export; logout then check videos don't show for another profile. |
 | ☐ | Check no old records are missing a `childId` | Firebase console | Records from before child profiles only have `userId`. The migration path couldn't be tested in the emulator. |
-| ☐ | Deploy the Firestore rules | `firebase deploy --only firestore:rules` | Must happen **before** the app release. Old app versions lose invite-code joins until they update. |
+| ☑ | Deploy the Firestore rules | `firebase deploy --only firestore:rules` | Must happen **before** the app release. Old app versions lose invite-code joins until they update. |
 | ☐ | Redeploy the Cloud Functions | `backend/functions` | Picks up the patched dependencies (4 critical issues fixed). |
 | ☐ | Merge `security-fixes` into `main` | GitHub PR | https://github.com/bigfootBob/little-lanterns/pull/new/security-fixes |
 
@@ -19,7 +19,7 @@ Order within each section is the suggested order. Tick the box when done.
 
 | Done | Item | Where | Details |
 |---|---|---|---|
-| ☐ | Restrict the Firebase API keys | Google Cloud console → Credentials | Two keys are in git history. Limit each to the app's bundle ID / package and the Firebase APIs it uses. Delete the old one if it's unused. |
+| ☐ | Restrict the Firebase API keys | Google Cloud console → Credentials | Two keys are in git history. Delete any that's unused. For the live one, set **API restrictions** only (Identity Toolkit, Token Service, Cloud Firestore), then test sign-in and saving. Don't restrict it by bundle ID / package: the Firebase JS SDK doesn't send those, so sign-in would likely break. |
 | ☐ | Turn on App Check | Firebase console | Stops scripted abuse with the API key (fake accounts, spam join requests). Needs an app update too. |
 
 ## App work
@@ -38,9 +38,12 @@ Order within each section is the suggested order. Tick the box when done.
 
 | Done | Item | Where | Details |
 |---|---|---|---|
-| ☐ | Switch the server clone to `storage-options` | Server: `~/workspace/little-lanterns` | `git fetch origin && git switch storage-options && npm install`. Replaces the old `self-hosted` branch. |
-| ☐ | Build the PocketBase server to the spec | Server: Docker | `docs/self-hosted-server.md`: collections, access rules, HTTPS via Tailscale, backups, health check. |
-| ☐ | Run the 27 server rule tests | Server | Listed in the spec; script them against a test instance, not live data. |
+| ☑ | Build the PocketBase server to the spec | `~/workspace/lanterns-home` | Separate repo: server, access tests, backups, household web page. |
+| ☑ | Run the 27 server rule tests | `lanterns-home/tests/run.sh` | All pass, plus extra cases. |
+| ☑ | Add the HTTPS address for phones | Nginx Proxy Manager | Steps in the `lanterns-home` README. |
+| ☑ | Schedule the off-drive backup | Server: cron | `lanterns-home/scripts/backup.sh`. Must be running **before** real data is moved. |
+| ☑ | Deploy the updated Firestore rules | `firebase deploy --only firestore:rules` | Moving off the cloud fails (safely) until this is done. |
+| ☐ | Show the household log types in the app | App | Feeding, diaper, sleep, growth and custom types are only on the web page for now. |
 | ☐ | Test the app against the server | Phone + server | Setup with "My own server"; create/join/approve; add entries at home and away (Tailscale off) and check they send later; switch cloud → server and back; logout with unsent entries. |
 | ☐ | Translate the new setup / Preferences strings | `app/i18n.ts` | ~50 new English keys (storage*, server*, pref*, switch*); add de, it, es, da, uk. |
 | ☐ | Decide: live updates over realtime instead of polling | App + server | The app polls every 15 s. PocketBase realtime would need an EventSource polyfill (`react-native-sse`). |

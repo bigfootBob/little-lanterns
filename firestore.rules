@@ -37,6 +37,12 @@ service cloud.firestore {
         && request.auth.uid in get(/databases/$(database)/documents/children/$(childId)).data.caregivers;
     }
 
+    // A family that moved to its own server leaves a locked, nameless profile
+    // behind. Nothing new may be added to it (see lib/data/copyData.ts).
+    function isOpen(childId) {
+      return !('movedAt' in get(/databases/$(database)/documents/children/$(childId)).data);
+    }
+
     match /children/{childId} {
       // get: any signed-in user may fetch a child doc by its (unguessable,
       // auto-generated) ID. Needed by the join flow, which resolves an invite
@@ -67,7 +73,11 @@ service cloud.firestore {
       // createdBy, createdAt and inviteCode are immutable, so a caregiver
       // can't rewrite who created the profile or swap the code.
       allow update: if isCaregiver(childId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caregivers', 'name'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caregivers', 'name', 'movedAt'])
+        // Locking is stamped with the server time; unlocking removes the field.
+        && (!('movedAt' in request.resource.data)
+          || request.resource.data.movedAt == request.time
+          || request.resource.data.movedAt == resource.data.get('movedAt', null))
         && request.resource.data.caregivers is list
         && request.resource.data.caregivers.size() >= 1
         && request.resource.data.caregivers.size() <= 20
@@ -83,6 +93,7 @@ service cloud.firestore {
         // (Anonymous accounts have no email, so joining requires Google.)
         allow create: if isSignedIn() && request.auth.uid == requesterUid
           && exists(/databases/$(database)/documents/children/$(childId))
+          && isOpen(childId)
           && request.resource.data.keys().hasOnly(['uid', 'requesterEmail', 'requestedAt'])
           && request.resource.data.uid == requesterUid
           && request.auth.token.email != null
@@ -109,7 +120,9 @@ service cloud.firestore {
       allow create: if isCaregiver(request.resource.data.childId)
         && request.resource.data.createdBy == request.auth.uid
         && get(/databases/$(database)/documents/children/$(request.resource.data.childId)).data.inviteCode == code;
-      allow update, delete: if false;
+      allow update: if false;
+      // Only as part of moving the family's data away.
+      allow delete: if isCaregiver(resource.data.childId) && !isOpen(resource.data.childId);
     }
 
     // Health data collections — all keyed by a `childId` field.
@@ -143,6 +156,8 @@ service cloud.firestore {
       allow delete: if isCaregiver(resource.data.childId);
       // New records must be attributed to the person actually writing them.
       allow create: if isCaregiver(request.resource.data.childId)
+        && isOpen(request.resource.data.childId)
+        && optionalText(request.resource.data, 'originalAuthor', 200)
         && request.resource.data.addedBy == request.auth.uid
         && optionalText(request.resource.data, 'notes', 5000)
         && optionalText(request.resource.data, 'calmed_by', 5000);
@@ -160,6 +175,8 @@ service cloud.firestore {
       allow delete: if isCaregiver(resource.data.childId);
       // New records must be attributed to the person actually writing them.
       allow create: if isCaregiver(request.resource.data.childId)
+        && isOpen(request.resource.data.childId)
+        && optionalText(request.resource.data, 'originalAuthor', 200)
         && request.resource.data.addedBy == request.auth.uid
         && optionalText(request.resource.data, 'notes', 5000);
     }
@@ -176,6 +193,8 @@ service cloud.firestore {
       allow delete: if isCaregiver(resource.data.childId);
       // New records must be attributed to the person actually writing them.
       allow create: if isCaregiver(request.resource.data.childId)
+        && isOpen(request.resource.data.childId)
+        && optionalText(request.resource.data, 'originalAuthor', 200)
         && request.resource.data.addedBy == request.auth.uid
         && optionalText(request.resource.data, 'note', 5000);
     }

@@ -7,15 +7,17 @@ can read or write that child's data.**
 Written for: whoever sets up the server (the Claude session on the home server, or another SCN2A
 family later).
 
+The working version is the separate `lanterns-home` repo (server, household web page, tests, backups).
+
 ## Requirements
 
 | Item | Requirement |
 |---|---|
 | Server | PocketBase **v0.23 or newer** (uses `@request.body`, `:isset`, `:length`, editable `id` field). Pin the version in the Docker image |
-| Address | **HTTPS only.** The app refuses plain `http://` in release builds, and iPhones block it anyway. Use `tailscale serve --bg --https=443 http://localhost:8090` for a `https://<host>.<tailnet>.ts.net` address, or a local name with a real certificate |
+| Address | **HTTPS only.** The app refuses plain `http://` in release builds, and iPhones block it anyway. A local name with a real certificate through a reverse proxy works for every device at home; `tailscale serve` works for devices on Tailscale |
 | Reachability | Home network + Tailscale only. **Never through Cloudflare or any public tunnel.** Allow the port in the Tailscale ACL for the family members who log care |
 | Admin UI (`/_/`) | Superuser with a long unique password (+ MFA if your version has it). Only reachable over Tailscale |
-| Rate limiting | Turn on PocketBase's built-in rate limits (Settings → Rate limits), especially for auth and `invite_codes` |
+| Rate limiting | Allow at least 1,000 requests per 10 s in general, so a long history can be moved in. Turn on PocketBase's built-in rate limits (Settings → Rate limits), especially for auth and `invite_codes` |
 | Backups | Back up the `pb_data` folder (it holds everything) on a schedule, and test a restore |
 | Health check | `GET /api/health` returns 200. The app calls it before signing in; use it for Uptime Kuma too |
 | SMTP | Optional. Without it accounts stay unverified, and the app warns caregivers when a join request comes from an unverified email. With it, enable verification emails and password reset |
@@ -48,7 +50,7 @@ entries saved offline keep their id. The default id settings already allow this.
 | Rule | Expression |
 |---|---|
 | List / View | `caregivers.id ?= @request.auth.id` |
-| Create | `@request.auth.id != "" && @request.body.created_by = @request.auth.id && @request.body.caregivers:length = 1 && @request.body.caregivers ?= @request.auth.id` |
+| Create | `@request.auth.id != "" && created_by = @request.auth.id && caregivers:length = 1 && caregivers.id ?= @request.auth.id` |
 | Update | `caregivers.id ?= @request.auth.id && @request.body.created_by:isset = false && @request.body.invite_code:isset = false` |
 | Delete | `null` (nobody) |
 
@@ -104,6 +106,8 @@ Shared fields:
 |---|---|---|
 | `child` | relation → children | single, required |
 | `added_by` | relation → users | single, required |
+| `added_by_name` | text | max 100. Stamped by a server hook from the author's account; clients can't set it |
+| `original_author` | text | max 200. Who first logged it, when moved here from the cloud |
 | `timestamp` | date | required |
 | (index) | | on (`child`, `timestamp`) |
 
@@ -125,9 +129,19 @@ Rules (same for all three):
 |---|---|
 | List / View / Delete | `child.caregivers.id ?= @request.auth.id` |
 | Create | `@request.body.added_by = @request.auth.id && @request.body.child.caregivers.id ?= @request.auth.id` |
-| Update | `child.caregivers.id ?= @request.auth.id && @request.body.added_by:isset = false && (@request.body.child:isset = false \|\| @request.body.child.caregivers.id ?= @request.auth.id)` |
+| Update | `child.caregivers.id ?= @request.auth.id && @request.body.added_by:isset = false && @request.body.added_by_name:isset = false && @request.body.original_author:isset = false && (@request.body.child:isset = false \|\| @request.body.child.caregivers.id ?= @request.auth.id)` |
 
 Update blocks moving a record into another family's child and changing who added it.
+
+### `categories` and `entries` (household web page; the app doesn't show these yet)
+
+`categories` are a family's own log types (feeding, diaper, sleep, ...): `child`, `created_by`, `name`
+(unique per child), `icon`, `fields` (JSON: `key`, `label`, `type` text/number/choice, `options`), `archived`.
+They're archived, never deleted. `entries` have the shared record fields plus `category`, `values` (JSON
+by field key) and `notes`. Same access rules as above; an entry's category must belong to its child.
+
+Medication is **not** a category: the web page writes `health_notes` starting with `Medication Given: `,
+as the app does, so a dose logged in one place is visible in the other.
 
 ## Tests the server must pass
 
@@ -173,5 +187,5 @@ instance, not the live data.
 | Sign-in | `users.authWithPassword`; the session is kept on the phone and renewed at startup |
 | Updates from other caregivers | Polled every 15 s while a screen is open, plus on app foreground and after local writes (no realtime/SSE) |
 | Offline | Writes that can't reach the server are queued on the phone and sent later. Rejected writes are kept and shown in Preferences, never dropped silently |
-| Switching to or from the cloud | The app copies the child and all records, checks counts, then switches. Other caregivers re-join with the new invite code |
+| Switching to or from the cloud | The app copies every record, compares the contents, then switches. A cloud copy is then removed automatically (only the compared records); a server copy only if the caregiver chooses. A nameless, locked profile stays in the cloud so other caregivers are told to re-join with the new invite code |
 | Videos | Seizure videos stay on the phone; nothing is uploaded to the server (yet) |
