@@ -142,14 +142,15 @@ by field key) and `notes`. Same access rules as above; an entry's category must 
 
 ### `medicines`, doses and seizure types (household web page)
 
-`medicines` are the current meds: `child`, `created_by`, `name`, `dose` (text, e.g. `5.25 mL`), `times`
-(`am`, `mid`, `pm`, `prn` for as needed, or `c1` to `c40` for the family's own), `prescriber` (max 100) and `note` (max 500), both optional, and `archived`. They belong to
+`medicines` are the current meds: `child`, `created_by`, `name`, `strength` (optional text from the label, max 100), `dose` (text, e.g. `5.25 mL`), `times`
+(`am`, `mid`, `pm`, `prn` for as needed, or `c1` to `c40` for the family's own), `prescriber` (max 100), `note` (max 500), `started` and `reorder_by` (`YYYY-MM-DD` text), all optional, and `archived`. They belong to
 the child, so every caregiver shares one list. Archived, never deleted. Ticking one off adds a `health_notes` record with
 a `dose_key`: `<medicine>:<YYYY-MM-DD>:<time>:<round>`, unique per child, so a dose can only be logged
 once. Taking it back adds `Medication Unchecked: ...` with the same key plus `:reset`, and the next dose uses
 the next round. The day runs from 4 AM to 4 AM. `children.med_times` is
-the family's list of times (JSON `[{id, name, gone}]`, null for the starting list); deleted times stay as `gone`
+the family's list of times (JSON `[{id, name, from, to, gone}]`, null for the starting list; `from` and `to` are `HH:MM`, and a time without them can be given any time that day); deleted times stay as `gone`
 and ids are never reused. As needed (`prn`) doses never lock: each one takes the next round.
+`children.foods` is the family's food list (JSON list of names, null for none yet); a feeding's mood is `mood` in the entry's `values`.
 `children.seizure_types` is the family's list (JSON, null for
 the starting list); `episodes.seizure_type` stores the words themselves (max 60).
 

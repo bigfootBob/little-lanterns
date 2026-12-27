@@ -11,7 +11,7 @@ Order within each section is the suggested order. Tick the box when done.
 | ☑ | Save the home server's admin password | Password manager | |
 | ☐ | Check the first nightly backup | Server: `~/lanterns-backup.log` | The morning of 2026-12-27: look for a line with `ok` from about 3:45 AM. |
 | ☐ | Sign up the rest of the family | Web page, each person's device | They enter the invite code from the **Family** tab, then someone already in approves them there. |
-| ☐ | Set the current meds and check the seizure types | Web page | The page asks for the meds at sign-in until there are some; later, Give meds > Edit meds. Family > Edit seizure types. Check each dose against the pharmacy label. |
+| ☐ | Set the current meds and check the seizure types | Web page | The page asks for the meds at sign-in until there are some; later, Home > Show all meds. Family > Edit seizure types. Check each dose against the pharmacy label. |
 | ☐ | Make a new app build and test it with a made-up child | Phone | Include a move from the cloud to the home server. See also "Make a new development build" below. |
 | ☐ | Merge pull request #4 | GitHub | Only after the phone test. https://github.com/bigfootBob/little-lanterns/pull/4 |
 | ☐ | Move the real data to the home server | App: Preferences | Last. Other caregivers then rejoin in the app with the new invite code. |
@@ -59,7 +59,12 @@ Order within each section is the suggested order. Tick the box when done.
 | ☑ | Schedule the off-drive backup | Server: cron | `lanterns-home/scripts/backup.sh`. Must be running **before** real data is moved. |
 | ☑ | Deploy the updated Firestore rules | `firebase deploy --only firestore:rules` | Moving off the cloud fails (safely) until this is done. |
 | ☐ | Bring current meds, med ratings and seizure types to the app | App | On the web page only for now. Until then, a dose ticked in the app doesn't lock the web page's button (it does show in its 24-hour list). Moving from the server back to the cloud would drop the seizure type, the meds list and the med ratings. |
-| ☐ | Build a table of common medicines to pick from | Web page, then app | So adding a med is a choice, not typing. Names only: the dose always comes from the pharmacy label. |
+| ☐ | Decide how to estimate when to order more of a medicine | Web page | For now the "Order more by" date is typed in. An estimate needs the amount on hand and the doses per day; as-needed medicines have no fixed rate. |
+| ☐ | Come back to the phone app | App | On hold: the web page in a browser comes first. The app tasks in this file wait until the web page works well. |
+| ☑ | Flesh out Diaper, Food, History and Statistics | Web page | Statistics has its own screen, with a PDF report. |
+| ☐ | Test the PDF report on a real phone | Phone | Save it, then send a test to yourself by email and by text. |
+| ☐ | Flesh out the Overview screen | Web page | |
+| ☐ | Suggest medicine names in the app too | App | Done on the web page: names and strengths come from the National Library of Medicine as you type. The dose always comes from the pharmacy label. |
 | ☐ | Show the household log types in the app | App | Feeding, diaper, sleep, growth and custom types are only on the web page for now. |
 | ☐ | Test the app against the server | Phone + server | Setup with "My own server"; create/join/approve; add entries at home and away (Tailscale off) and check they send later; switch cloud → server and back; logout with unsent entries. |
 | ☐ | Translate the new setup / Preferences strings | `app/i18n.ts` | ~50 new English keys (storage*, server*, pref*, switch*); add de, it, es, da, uk. |

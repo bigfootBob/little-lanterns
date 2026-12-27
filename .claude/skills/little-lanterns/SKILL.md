@@ -1,6 +1,6 @@
 ---
 name: little-lanterns
-description: How the Little Lanterns app is built and the rules for changing it. Use for any work in this repo: features, bug fixes, refactors (e.g. the DataStore / self-hosted server work), Firestore rules, security or accessibility reviews, releases. Covers app structure, the Firestore data model and sharing rules, project conventions, and a script that tests firestore.rules in the local emulator.
+description: How the Little Lanterns app is built and the rules for changing it. Use for any work in this repo: features, bug fixes, refactors (e.g. the DataStore / self-hosted server work), Firestore rules, the household web page (`lanterns-home`), security or accessibility reviews, releases. Covers app structure, the Firestore data model and sharing rules, project conventions, and a script that tests firestore.rules in the local emulator.
 ---
 
 # Little Lanterns
@@ -19,6 +19,7 @@ never weaken the Firestore rules to make something work.
 |---|---|
 | Finding where something lives, app startup, auth, navigation, Firebase calls | [references/architecture.md](references/architecture.md) |
 | Anything touching data, sharing/joining, `firestore.rules`, or the home server | [references/data-and-rules.md](references/data-and-rules.md) and `docs/self-hosted-server.md` |
+| The household web page: how it behaves, how to change, test and update it | [references/household-page.md](references/household-page.md) |
 | Writing or reviewing UI or app code (i18n, accessibility, errors, local files) | [references/conventions.md](references/conventions.md) |
 
 ## Must-do checks

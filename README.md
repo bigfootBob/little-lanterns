@@ -199,4 +199,10 @@ All user-facing strings are managed in `app/i18n.ts`. To add a language, extend 
 
 ## License
 
-This project is personal software. All rights reserved.
+Copyright 2026 The Little Lanterns project. Licensed under the [Apache License 2.0](LICENSE).
+
+Anyone may use, change and share this for free. If you pass it on, keep the `LICENSE` and [`NOTICE`](NOTICE) files.
+If you build on it, we'd love a visible mention of The Little Lanterns project, though the license doesn't require one.
+
+**Not a medical device.** It doesn't replace advice from a care team or pharmacist, and it comes as is, without any
+warranty. In an emergency, call your local emergency number.
