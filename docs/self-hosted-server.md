@@ -143,11 +143,20 @@ by field key) and `notes`. Same access rules as above; an entry's category must 
 ### `medicines`, doses and seizure types (household web page)
 
 `medicines` are the current meds: `child`, `created_by`, `name`, `dose` (text, e.g. `5.25 mL`), `times`
-(`am`, `mid`, `pm`), `archived`. Archived, never deleted. Ticking one off adds a `health_notes` record with
-a `dose_key`: `<medicine>:<YYYY-MM-DD>:<am|mid|pm>:<round>`, unique per child, so a dose can only be logged
+(`am`, `mid`, `pm`, `prn` for as needed, or `c1` to `c40` for the family's own), `prescriber` (max 100) and `note` (max 500), both optional, and `archived`. They belong to
+the child, so every caregiver shares one list. Archived, never deleted. Ticking one off adds a `health_notes` record with
+a `dose_key`: `<medicine>:<YYYY-MM-DD>:<time>:<round>`, unique per child, so a dose can only be logged
 once. Taking it back adds `Medication Unchecked: ...` with the same key plus `:reset`, and the next dose uses
-the next round. The day runs from 4 AM to 4 AM. `children.seizure_types` is the family's list (JSON, null for
+the next round. The day runs from 4 AM to 4 AM. `children.med_times` is
+the family's list of times (JSON `[{id, name, gone}]`, null for the starting list); deleted times stay as `gone`
+and ids are never reused. As needed (`prn`) doses never lock: each one takes the next round.
+`children.seizure_types` is the family's list (JSON, null for
 the starting list); `episodes.seizure_type` stores the words themselves (max 60).
+
+`med_reviews` record how well a medicine is working over time: `child`, `medicine`, `added_by`,
+`added_by_name` (set by the server), `timestamp`, `dose` (at the time), `rating` (`"0"` to `"5"`, or empty) and
+`note` (max 5000). At least a rating or a note is required, and the medicine must belong to the child. Entries
+can be added or deleted by any caregiver, never changed.
 
 Medication is **not** a category: the web page writes `health_notes` starting with `Medication Given: `,
 as the app does, so a dose logged in one place is visible in the other.
