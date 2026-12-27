@@ -77,3 +77,6 @@ eas.json
 
 # Broad environment file ignore (just to be safe)
 .env*
+
+# Personal to-do list, kept only on our own machines
+todo.md
