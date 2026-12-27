@@ -37,6 +37,17 @@ The browser version comes first. The app tasks further down are on hold until it
 | ☐ | Full privacy check, then make `lanterns-home` public | GitHub | Files and history. Decide first: once public, it can't be taken back. |
 | ☐ | Put the setup guide on the information website | Website | After the clean-computer test. |
 
+## Website (littlelanterns.info)
+
+The code is in the `little-lanterns-info` repo. Steps for uploading it are in its README.
+
+| Done | Item | Where | Details |
+|---|---|---|---|
+| ☐ | Upload the new build | SFTP | Everything inside `dist/`, including the hidden `.htaccess`. Then delete the old files in `assets/`. |
+| ☐ | Allow the website to use Google sign-in | Firebase console > Authentication > Settings > Authorized domains | Add `littlelanterns.info` and `www.littlelanterns.info`. |
+| ☐ | Set up email for the domain | Hosting panel | Mailbox or forwarding for `community@`, plus SPF and DMARC. Then send a test through each form. |
+| ☐ | Check the quotes under "Tips from the Community" | Website | Remove any that aren't from real families who agreed to it. |
+
 ## Accounts, app test and moving the data
 
 | Done | Item | Where | Details |
