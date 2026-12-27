@@ -33,7 +33,7 @@ entries saved offline keep their id. The default id settings already allow this.
 | Setting | Value |
 |---|---|
 | Auth | Email + password on; password min length 8 |
-| List / View rule | `id = @request.auth.id` (people can only see their own account) |
+| List / View rule | `@request.auth.id != "" && (id = @request.auth.id \|\| children_via_caregivers.caregivers.id ?= @request.auth.id)` (people see their own account and the names of caregivers of the same child; emails stay hidden) |
 | Create rule | `""` (anyone who can reach the server can sign up), or `null` if the owner creates accounts in the admin UI. Both work with the app |
 | Update / Delete rule | `id = @request.auth.id` |
 
