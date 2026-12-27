@@ -72,6 +72,12 @@ The app launches with anonymous authentication — no account required to start 
 
 ---
 
+## Household web page
+
+A version for the browser that runs on a computer in your own home. The stack and the setup steps (draft) are in [docs/household-page-setup.md](docs/household-page-setup.md).
+
+---
+
 ## Getting Started
 
 ### Prerequisites

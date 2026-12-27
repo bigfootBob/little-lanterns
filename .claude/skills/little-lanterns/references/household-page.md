@@ -1,7 +1,8 @@
 # The household web page
 
 A web page the family uses on the home network, served by the home server (PocketBase). It lives in its own
-private repo, `lanterns-home`, next to this one. The data model is in `docs/self-hosted-server.md`.
+private repo, `lanterns-home`, next to this one. The data model is in `docs/self-hosted-server.md`. The stack and
+the setup guide for other families are in `docs/household-page-setup.md`: keep it true when the setup changes.
 How to use the page, for families: `README.md` in `lanterns-home`, and Settings (gear) > Help on the page itself.
 
 **This repo is public.** Never put the child's name, medicines, doctors or the server's address in it.
@@ -16,9 +17,15 @@ How to use the page, for families: `README.md` in `lanterns-home`, and Settings 
   before. Red: outside its hours ("Too early" or "Late"). The words always say the same as the color.
 - **Given:** pressed in, with a check mark and who gave it. Tapping it only shows: "This has already been
   administered! Do not give an additional dose and contact {name} to clarify." Reset undoes it; both stay in history.
+- **Same medicine again within 4 hours:** asks first and names both times of day, unless both doses are within their
+  own hours. Each time of day has its own state.
+- **Icon:** Overview has "Save to desktop or home screen" (`manifest.json`, `icon-*.png`), with steps where the
+  browser can't do it by itself.
 - **Times:** Morning 6-10, Mid-day 11-14, Evening 16-19, Bedtime 19-22, Anytime (no hours: green all day, once a
   day), until a family changes them under Edit times. "As needed" never locks. The day runs from 4 AM to 4 AM.
-- **Diaper and Food:** both are logged as now unless a half hour in the last 7 days is picked. Diaper is Wet,
+- **Overview:** meds still due today by time of day (same rules as the dose buttons, as needed left out), the last
+  storm, feeding and diaper, then the log types that aren't in the bar. If it can't load, it never shows an old list.
+- **Logs:** all are logged as now unless a half hour in the last 7 days, or an older date, is picked. Diaper is Wet,
   Dirty or Both. Food has a shared food list (`children.foods`) and an optional mood (`entries.values.mood`: Happy, Calm, Excited,
   Sleepy, Sad, Angry).
 - **History:** grouped by day, two days with entries at a time.

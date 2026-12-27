@@ -3,15 +3,49 @@
 Updated 2026-12-26. Items from the December security work (`security-fixes`) and the home-server option (`storage-options`).
 Order within each section is the suggested order. Tick the box when done.
 
-## Next up (in this order)
+## Next up: the household web page
+
+The browser version comes first. The app tasks further down are on hold until it works well.
+
+### For the family to do
+
+| Done | Item | Where | Details |
+|---|---|---|---|
+| ☐ | Fix the test doses | History | Doses tapped only to test the buttons: Reset or delete them, so the record is right. |
+| ☐ | Check the hours for each time of day | Show all meds > Edit > Edit times | Morning 6-10 AM, Mid-day 11 AM-2 PM, Evening 4-7 PM, Bedtime 7-10 PM were our guess. They set the button colors. |
+| ☐ | Test the PDF report on a phone | Statistics | Save it, then send it to yourself by email and by text. |
+| ☐ | Test the icon on each kind of device | Overview | iPhone, Android and a computer. An iPhone will probably ask to sign in once more. |
+
+### To build
+
+| Done | Item | Where | Details |
+|---|---|---|---|
+| ☑ | Medicine buttons, Overview, Diaper, Food, History, Statistics with PDF, Help, icon bar | Web page | |
+| ☐ | Show doses given, late and missed in Statistics and the report | Web page | Only what was logged; "late" depends on the hours above. |
+| ☐ | Try the page on a Raspberry Pi and the old iPad | Devices | Then a screen, and later voice, where the meds are kept. |
+
+### To share it with other families
+
+| Done | Item | Where | Details |
+|---|---|---|---|
+| ☑ | License: Apache 2.0, credited to The Little Lanterns project | Both repos | |
+| ☑ | First draft of the setup guide, with the stack | `docs/household-page-setup.md` | |
+| ☐ | Find a simple way to get a secure address | `lanterns-home` | Families won't have a domain and a proxy. Probably Tailscale. |
+| ☐ | Make our own settings into options | `lanterns-home` | Network name, time zone, user 1000, and the alert address in `scripts/backup.sh`. |
+| ☐ | Let a family reset a forgotten password | `lanterns-home` | No email is set up on the server, so today only the administrator can do it. |
+| ☐ | Follow the guide from scratch on a clean computer | Test machine | Fix every step that doesn't work as written, including a restore. |
+| ☐ | Full privacy check, then make `lanterns-home` public | GitHub | Files and history. Decide first: once public, it can't be taken back. |
+| ☐ | Put the setup guide on the information website | Website | After the clean-computer test. |
+
+## Accounts, app test and moving the data
 
 | Done | Item | Where | Details |
 |---|---|---|---|
 | ☑ | Open the web page on a phone and add a photo | Phone | |
 | ☑ | Save the home server's admin password | Password manager | |
 | ☐ | Check the first nightly backup | Server: `~/lanterns-backup.log` | The morning of 2026-12-27: look for a line with `ok` from about 3:45 AM. |
-| ☐ | Sign up the rest of the family | Web page, each person's device | They enter the invite code from the **Family** tab, then someone already in approves them there. |
-| ☐ | Set the current meds and check the seizure types | Web page | The page asks for the meds at sign-in until there are some; later, Home > Show all meds. Family > Edit seizure types. Check each dose against the pharmacy label. |
+| ☐ | Sign up the rest of the family | Web page, each person's device | They enter the invite code from the family screen, then someone already in approves them there. |
+| ☐ | Set the current meds and check the seizure types | Web page | The meds are in. Left: check each dose and strength against the pharmacy label, and the seizure types (family screen > Edit seizure types). |
 | ☐ | Make a new app build and test it with a made-up child | Phone | Include a move from the cloud to the home server. See also "Make a new development build" below. |
 | ☐ | Merge pull request #4 | GitHub | Only after the phone test. https://github.com/bigfootBob/little-lanterns/pull/4 |
 | ☐ | Move the real data to the home server | App: Preferences | Last. Other caregivers then rejoin in the app with the new invite code. |
@@ -60,10 +94,6 @@ Order within each section is the suggested order. Tick the box when done.
 | ☑ | Deploy the updated Firestore rules | `firebase deploy --only firestore:rules` | Moving off the cloud fails (safely) until this is done. |
 | ☐ | Bring current meds, med ratings and seizure types to the app | App | On the web page only for now. Until then, a dose ticked in the app doesn't lock the web page's button (it does show in its 24-hour list). Moving from the server back to the cloud would drop the seizure type, the meds list and the med ratings. |
 | ☐ | Decide how to estimate when to order more of a medicine | Web page | For now the "Order more by" date is typed in. An estimate needs the amount on hand and the doses per day; as-needed medicines have no fixed rate. |
-| ☐ | Come back to the phone app | App | On hold: the web page in a browser comes first. The app tasks in this file wait until the web page works well. |
-| ☑ | Flesh out Diaper, Food, History and Statistics | Web page | Statistics has its own screen, with a PDF report. |
-| ☐ | Test the PDF report on a real phone | Phone | Save it, then send a test to yourself by email and by text. |
-| ☐ | Flesh out the Overview screen | Web page | |
 | ☐ | Suggest medicine names in the app too | App | Done on the web page: names and strengths come from the National Library of Medicine as you type. The dose always comes from the pharmacy label. |
 | ☐ | Show the household log types in the app | App | Feeding, diaper, sleep, growth and custom types are only on the web page for now. |
 | ☐ | Test the app against the server | Phone + server | Setup with "My own server"; create/join/approve; add entries at home and away (Tailscale off) and check they send later; switch cloud → server and back; logout with unsent entries. |
