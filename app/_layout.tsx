@@ -9,7 +9,7 @@ import { Castoro_400Regular, Castoro_400Regular_Italic } from '@expo-google-font
 import { Quicksand_300Light, Quicksand_400Regular, Quicksand_500Medium, Quicksand_600SemiBold, Quicksand_700Bold, useFonts } from '@expo-google-fonts/quicksand';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
@@ -19,9 +19,11 @@ import { StoreContext } from '../hooks/use-store';
 import {
     clearCurrentChild, loadBackendConfig, loadCachedChild, openStore, saveBackendConfig, saveCurrentChild,
 } from '../lib/data/backend';
+import { recoverMove } from '../lib/data/copyData';
 import { FirebaseStore } from '../lib/data/firebaseStore';
 import { isNetworkError, ServerStore } from '../lib/data/serverStore';
 import { BackendConfig, ChildProfile, DataStore } from '../lib/data/types';
+import i18n from './i18n';
 
 GoogleSignin.configure({
     webClientId: '551704278731-mcrfljd8ullhn3prljlqamhdm1g05132.apps.googleusercontent.com',
@@ -85,6 +87,12 @@ export default function RootLayout() {
                 console.error('Failed to authenticate:', e);
             }
 
+            // Finish or undo a move to the home server that was interrupted. In
+            // the cloud, wait for it: an undone move must unlock the profile
+            // before it's opened below.
+            const recovery = recoverMove(savedConfig.kind).catch(e => console.warn('Unfinished move will be retried:', e));
+            if (savedConfig.kind === 'cloud') await recovery;
+
             // 2. Child profile: the one cached on this phone if it's still ours,
             //    otherwise the first profile this account cares for.
             if (signedIn) {
@@ -94,7 +102,8 @@ export default function RootLayout() {
                     let found: ChildProfile | null = null;
                     if (cached.id) {
                         const c = await activeStore.getChild(cached.id);
-                        if (c && uid && c.caregivers.includes(uid)) found = c;
+                        if (c?.moved) Alert.alert(i18n.t('familyMovedTitle'), i18n.t('familyMovedMessage'));
+                        else if (c && uid && c.caregivers.includes(uid)) found = c;
                     }
                     if (!found) found = await activeStore.findMyChild();
                     if (found) {

@@ -27,6 +27,8 @@ export type ChildProfile = {
     name: string;
     inviteCode: string;
     caregivers: string[];
+    /** Cloud only: this family's data was moved to their own server. */
+    moved?: boolean;
 };
 
 export type JoinRequest = {
@@ -74,6 +76,10 @@ export type StoredRecord<C extends CollectionName> = RecordFieldsMap[C] & {
     id: string;
     childId: string;
     addedBy: string | null;
+    /** Home server only: the author's name, stamped by the server. */
+    addedByName?: string;
+    /** Who first logged it, if someone else moved it here from another backend. */
+    originalAuthor?: string;
     /** Null only while a cloud write is waiting for its server timestamp. */
     timestamp: Date | null;
     /** True while a home-server write is queued on the phone (not sent yet). */
@@ -89,6 +95,10 @@ export type SubscribeOptions = {
     since?: Date;
     order: 'asc' | 'desc';
 };
+
+export type RecordIds = Record<CollectionName, string[]>;
+
+export type CopiedRecordInfo = { id: string; originalAuthor?: string };
 
 export type Unsubscribe = () => void;
 
@@ -125,6 +135,8 @@ export interface DataStore {
         fields: RecordFieldsMap[C],
         /** Defaults to now (cloud: server time). Used when copying data. */
         timestamp?: Date,
+        /** Copying only. Adding the same id twice leaves one record. */
+        copied?: CopiedRecordInfo,
     ): Promise<void>;
     deleteRecord(collection: CollectionName, id: string): Promise<void>;
     subscribeRecords<C extends CollectionName>(
@@ -134,8 +146,13 @@ export interface DataStore {
         onChange: (records: StoredRecord<C>[]) => void,
         onError?: (error: unknown) => void,
     ): Unsubscribe;
-    /** Every record of a child, oldest first (export, copying, deleting). */
+    /**
+     * Every record of a child, oldest first (copying, deleting). Always asks
+     * the backend, never a cache. Undated records come first, timestamp null.
+     */
     listAllRecords<C extends CollectionName>(collection: C, childId: string): Promise<StoredRecord<C>[]>;
+    /** Deletes only these records of a child; ids that are already gone are skipped. */
+    deleteRecords(childId: string, ids: RecordIds): Promise<void>;
     /** Deletes all of a child's records in every collection. */
     deleteAllRecords(childId: string): Promise<void>;
 

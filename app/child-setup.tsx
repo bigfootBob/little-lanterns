@@ -128,6 +128,7 @@ export default function ChildSetupScreen() {
             // Already an approved caregiver for this child? Go straight in.
             // (getChild only succeeds for profiles this account can see.)
             const visible = await store.getChild(childId).catch(() => null);
+            if (visible?.moved) { setError(i18n.t('familyMovedMessage')); return; }
             if (visible && visible.caregivers.includes(user.id)) {
                 await openProfile(visible);
                 return;
